@@ -1,5 +1,5 @@
-// Everything audible, synthesised: a music box upstairs, the deep hum downstairs,
-// and the noises things make.
+// Everything audible, synthesised: a cheerful little tune, the hum of the chairs,
+// the wind outside, and the noises things make.
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.9; this.act = 1; this.next = 0; this.step = 0; this.mode = 'hub'; }
 
@@ -21,7 +21,19 @@ export class Audio {
     this.drone = c.createGain(); this.drone.gain.value = 0; this.drone.connect(this.master);
     for (const f of [41, 61.5, 82.3]) { const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f; const g = c.createGain(); g.gain.value = 0.18; o.connect(g).connect(this.drone); o.start(); this.droneOsc = o; }
     const n = c.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true; const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 300; const ng = c.createGain(); ng.gain.value = 0.15; n.connect(lp).connect(ng).connect(this.drone); n.start();
+    // the chairs' hum, louder the nearer you are to one that's working
+    this.hum = c.createGain(); this.hum.gain.value = 0; this.hum.connect(this.master);
+    const hf = c.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 520; hf.connect(this.hum);
+    for (const f of [110, 165.5, 221]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = c.createGain(); g.gain.value = 0.05; o.connect(g).connect(hf); o.start(); }
+    const lfo = c.createOscillator(); lfo.frequency.value = 3.2; const lg = c.createGain(); lg.gain.value = 120; lfo.connect(lg).connect(hf.frequency); lfo.start();
+    // wind, outdoors
+    this.wind = c.createGain(); this.wind.gain.value = 0; this.wind.connect(this.master);
+    const wn = c.createBufferSource(); wn.buffer = this.noiseBuf; wn.loop = true; const wf = c.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 420; wf.Q.value = 0.5;
+    const wl = c.createOscillator(); wl.frequency.value = 0.13; const wlg = c.createGain(); wlg.gain.value = 220; wl.connect(wlg).connect(wf.frequency); wl.start();
+    wn.connect(wf).connect(this.wind); wn.start();
   }
+  setHum(v) { if (this.hum) this.hum.gain.setTargetAtTime(v * 0.16, this.ctx.currentTime, 0.3); }
+  setWind(v) { if (this.wind) this.wind.gain.setTargetAtTime(v * 0.1, this.ctx.currentTime, 0.8); }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
   setMode(m) {
     this.mode = m; if (!this.ctx) return;
@@ -43,12 +55,12 @@ export class Audio {
     s.connect(f).connect(g).connect(this.sfx); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
 
-  // Nan's music box. It goes wrong later.
+  // the clinic's jingle. It goes wrong later.
   tick(night = false) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.next < now - 1) this.next = now;
-    const tune = [67, 71, 74, 71, 72, 76, 74, 71, 67, 69, 71, 72, 71, 69, 67, 0];
+    const tune = [72, 76, 79, 76, 77, 74, 72, 0, 74, 77, 81, 79, 76, 72, 74, 0, 72, 76, 79, 84, 81, 79, 77, 0, 76, 74, 72, 74, 76, 72, 72, 0];
     const tempo = this.act === 1 ? 0.33 : this.act === 2 ? 0.5 : 0.18;
     while (this.next < now + 0.3) {
       const i = this.step % tune.length;
@@ -59,7 +71,7 @@ export class Audio {
         if (this.act < 3) this.tone(f * 2, this.next, 0.5, 0.012, 'sine', this.music);
       }
       if (this.act >= 3) { if (i % 4 === 0) this.tone(65, this.next, 0.3, 0.45, 'sine', this.music, 0.4); if (i % 4 === 2) this.noise(this.next, 0.1, 0.12, 3000, 0.8); }
-      else if (i % 4 === 0) this.tone(440 * 2 ** ((tune[i] - 81 + sour) / 12) || 98, this.next, 1.4, 0.03, 'triangle', this.music);
+      else if (i % 4 === 0) this.tone(440 * 2 ** (([48, 53, 55, 48][Math.floor(i / 8) % 4] - 69 + sour) / 12), this.next, 1.4, 0.035, 'triangle', this.music);
       this.next += tempo; this.step++;
     }
   }
@@ -86,5 +98,8 @@ export class Audio {
   }
   glitch() { if (!this.ctx) return; const t = this.at(); for (let i = 0; i < 14; i++) this.tone(100 + Math.random() * 2000, t + i * 0.04, 0.05, 0.12, 'square'); }
   silence(sec) { if (!this.ctx) return; const t = this.ctx.currentTime; for (const g of [this.music, this.drone]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0, t); } if (sec < 60) setTimeout(() => this.setMode(this.mode), sec * 1000); }
+  chime() { if (!this.ctx) return; const t = this.at(); this.tone(1046, t, 0.6, 0.05, 'sine'); this.tone(784, t + 0.22, 0.8, 0.05, 'sine'); }
+  pour() { if (!this.ctx) return; const t = this.at(); this.noise(t, 0.5, 0.12, 700, 2, 'bandpass', 0.05); this.tone(300, t, 0.4, 0.04, 'sine', this.sfx, 2.2); }
+  whirr() { if (!this.ctx) return; const t = this.at(); this.tone(90, t, 0.7, 0.07, 'sawtooth', this.sfx, 2.5); }
   roar() { if (!this.ctx) return; const t = this.at(); this.tone(55, t, 2.5, 0.5, 'sawtooth', this.sfx, 0.5); this.noise(t, 2.5, 0.5, 300, 0.6, 'lowpass', 0.2); }
 }

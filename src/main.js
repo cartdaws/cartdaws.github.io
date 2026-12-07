@@ -5,9 +5,9 @@ import * as E from './econ.js';
 import { NODES, NODE, ITEMS, CUR, TOWNS, pick } from './data.js';
 import * as S from './story.js';
 import { fmt, fmtTime, clock } from './num.js';
-import { Input } from './input.js';
+import { Input, isTouchDevice } from './input.js';
 import { World, itemModel, posterTex, canvasTex, TIER, basic } from './world.js';
-import { Person, Threat, makePale, makeDead, NAMES } from './people.js';
+import { Person, Threat, NAMES } from './people.js';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +30,7 @@ function load() {
   } catch { return base; }
 }
 let s = load();
-const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
+const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: isTouchDevice() ? 'low' : 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
 const savePrefs = () => store.set(PREFS, JSON.stringify(prefs));
 let saveBlocked = false;
 function save() {
@@ -43,7 +43,9 @@ function save() {
 
 // ---------------------------------------------------------------- little page helpers
 function log(text, cls = '', ttl = 9) {
-  const el = $('log'), p = document.createElement('p');
+  const el = $('log'), last = el.lastElementChild;
+  if (last && last.dataset.text === text && !last.classList.contains('fade')) { const n = (+last.dataset.n || 1) + 1; last.dataset.n = n; last.textContent = `${text} (×${n})`; return; }
+  const p = document.createElement('p'); p.dataset.text = text;
   p.textContent = text; if (cls) p.className = cls; el.appendChild(p);
   while (el.children.length > 5) el.firstChild.remove();
   setTimeout(() => p.classList.add('fade'), ttl * 1000); setTimeout(() => p.remove(), ttl * 1000 + 1600);
@@ -71,7 +73,7 @@ function darkButton(text, fn) { const b = document.createElement('button'); b.cl
 // ---------------------------------------------------------------- the world
 const audio = new Audio(); audio.setVolume(prefs.vol);
 const input = new Input($('view'), $('touch'));
-input.ignore += ', #board, #settingsbtn, #log';
+input.ignore += ', #board, #settingsbtn, #planbtn, #log, #side';
 let world = null;
 try { world = new World($('view'), prefs.quality); } catch (e) { console.error(e); }
 const DEV = /[?&]dev\b/.test(location.search);
@@ -89,8 +91,10 @@ function buildWorld() {
   world.build(Math.min(s.town, 3));
   people = []; byId.clear();
   threat = new Threat(world);
-  if (s.carryBody) { carryBody = addPerson({ ...s.carryBody, x: 0, z: -10 }); makeDead(carryBody.parts); carryBody.dead = true; carryBody.state = 'carried'; carryBody.g.visible = false; }
+  if (s.carryBody) { carryBody = addPerson({ ...s.carryBody, x: 0, z: -10 }); carryBody.makeDead(); carryBody.state = 'carried'; carryBody.g.visible = false; }
   else carryBody = null;
+  world.agents = people;
+  world.setTownName(TOWNS[Math.min(s.town, 3)]);
   posterAct = 0; decaySig = '';
   world.setNight(night, s.act);
   world.bright = DEV;
@@ -116,9 +120,9 @@ function seatPerson(p, i) {
   if (m.cur && !m.cur.who) { m.hop.unshift({ k: m.cur.k }); m.cur = null; }
   m.hop.unshift({ k: s.act >= 3 ? 'deep' : 'person', who: who(p) });
   if (p.seat) { p.seat.taken = null; p.seat = null; }
-  p.state = 'seated'; p.machine = i; p.sitY = 0.66;
-  p.sitAt(w.x - w.f * 0.1, w.z, w.f * Math.PI / 2, 0.66, E.lvl(s, 'straps') || s.act >= 3 ? 'strap' : 'sit');
-  audio.amber();
+  p.state = 'seated'; p.machine = i;
+  p.sitAt(w.sit.x, w.sit.z, w.sit.yaw, w.sitY, 'strap');
+  audio.whirr();
 }
 // make sure everyone who should be in a chair is sitting in it (after loading, or time away)
 function syncChairs() {
@@ -129,14 +133,16 @@ function syncChairs() {
     if (byId.has(id)) continue;
     const info = wh.who || wh;
     const p = addPerson({ id: info.id || 'b' + i + Date.now(), name: info.name, seed: info.seed, x: w.x, z: w.z });
-    p.machine = i; p.sitY = 0.66;
-    if (m.body) { makeDead(p.parts); p.dead = true; p.state = 'body'; m.body = { ...info, id: p.id }; } else p.state = 'seated';
-    p.sitAt(w.x - w.f * 0.1, w.z, w.f * Math.PI / 2, 0.66, 'strap');
+    p.machine = i;
+    if (m.body) { p.makeDead(); p.state = 'body'; m.body = { ...info, id: p.id }; } else p.state = 'seated';
+    p.sitAt(w.sit.x, w.sit.z, w.sit.yaw, w.sitY, 'strap');
   }
 }
 function tierColor(t) { return t.soul > 0 ? TIER.soul : t.joy > 0 ? TIER.joy : TIER.sp; }
+let humNear = 99;
 function drawChairs(dt) {
   const n = E.chairs(s), cap = E.stat(s, 'tank');
+  humNear = 99;
   for (let i = 0; i < E.MAX_CHAIRS; i++) {
     const m = s.machines[i], w = mach(i), on = i < n;
     w.liquid.scale.y = Math.max(0.001, Math.min(1, m.tank.n / cap)); w.liquid.position.y = 0.19 + w.liquid.scale.y * 0.5;
@@ -145,7 +151,12 @@ function drawChairs(dt) {
     w.lamp.material.color.set(!on ? 0x333333 : m.body ? 0x8a0010 : m.tank.n >= cap ? 0xffc040 : working ? 0x60e070 : 0x9aa0a0);
     w.dial.rotation.z += working ? dt * 3 : 0;
     w.bulbs.forEach((b, k) => b.material.color.set(working && Math.floor(world.time * 6 + k) % 5 === 0 ? (m.cur.who ? 0xff8ab0 : 0xffe080) : 0x777777));
-    w.dome.position.y = 1.95 - (m.cur?.who || m.body ? 0.12 : 0);
+    // the dome comes down over whoever is sitting there
+    const want = m.cur?.who || m.body ? 1.4 : 1.62;
+    w.dome.position.y += (want - w.dome.position.y) * Math.min(1, dt * 2.5);
+    w.rod.scale.y = Math.max(0.01, 1.95 - (w.dome.position.y + 0.21));
+    w.bubbles.forEach((b, k) => { const top = 0.19 + w.liquid.scale.y; b.visible = working && top > 0.32; if (b.visible) { b.position.y = 0.25 + ((world.time * 0.5 + k * 0.23) % 1) * (top - 0.28); } });
+    if (working) humNear = Math.min(humNear, Math.hypot(w.x - world.player.x, w.z - world.player.z));
     w.straps.visible = s.act >= 2 && (E.lvl(s, 'straps') > 0 || s.act >= 3);
     // the thing being worked on sits on the seat
     const key = on && m.cur && !m.cur.who ? m.cur.k : '';
@@ -179,23 +190,31 @@ function carryText() {
 }
 
 // ---------------------------------------------------------------- the board
-const treeEl = $('tree'), svg = $('lines'), tip = $('tip');
+const treeEl = $('tree'), svg = $('lines'), tip = $('tip'), wrap = $('treewrap');
 const UNIT_X = 124, UNIT_Y = 104;
-let pan = { x: 0, y: 0 }, boardSig = '', panned = false;
+let pan = { x: 0, y: 0, z: 1 }, boardSig = '', panAct = 0, selected = null, lastPtr = 'mouse';
 function nodePos(n) { return [(n.x + 7) * UNIT_X, (-n.y + 0.8) * UNIT_Y]; }
+const applyPan = () => { treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${pan.z})`; };
+function centreBoard() {
+  const r = wrap.getBoundingClientRect(), cx = s.act === 1 ? 0.5 : s.act === 2 ? 5 : 9;
+  pan.z = r.width < 560 ? 0.72 : r.width < 900 ? 0.85 : 1;
+  pan.x = r.width / 2 - (cx + 7) * UNIT_X * pan.z; pan.y = 40 * pan.z; applyPan();
+}
 function openBoard() {
   input.releaseLock(); $('board').hidden = false; audio.page();
-  if (!panned) { panned = true; const r = $('treewrap').getBoundingClientRect(); pan = { x: r.width / 2 - 7 * UNIT_X, y: 30 }; }
+  if (panAct !== s.act) { panAct = s.act; centreBoard(); }
+  $('boardclose').textContent = input.device === 'touch' ? 'Back' : 'Back (Esc)';
+  $('boardfoot').textContent = input.device === 'touch' ? 'Tap a card to see it, then Buy. Drag to look around, pinch to zoom.' : 'Click a card to buy it. Shift-click for up to ten. Drag to look around, scroll to zoom.';
   boardSig = ''; renderBoard();
 }
-function closeBoard() { $('board').hidden = true; tip.hidden = true; save(); }
+function closeBoard() { $('board').hidden = true; tip.hidden = true; $('detail').hidden = true; selected = null; save(); }
 function renderBoard() {
   if ($('board').hidden) return;
   $('bw-sp').textContent = fmt(s.sparkle); $('bw-joy').textContent = fmt(s.joy); $('bw-soul').textContent = fmt(s.soul); $('bw-fi').textContent = fmt(s.findings);
   $('bw-joyw').hidden = s.act < 2; $('bw-soulw').hidden = s.act < 3; $('bw-fiw').hidden = !s.moves && !s.findings;
   const vis = NODES.filter((n) => E.nodeVisible(s, n) && (n.req.length === 0 || n.req.some((r) => E.lvl(s, r) > 0)));
-  const sig = s.act + vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('');
-  treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`;
+  const sig = s.act + vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('') + selected;
+  if (selected) showDetail(selected);
   if (sig === boardSig) return;
   boardSig = sig;
   let lines = '';
@@ -205,33 +224,73 @@ function renderBoard() {
   for (const n of vis) {
     const el = document.createElement('div');
     const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n);
-    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ''}${n.keep && n.cur !== 'findings' ? ' gate' : ''}`;
+    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ' ready'}${n.keep && n.cur !== 'findings' ? ' gate' : ''}${selected === n.id ? ' sel' : ''}`;
     el.dataset.id = n.id;
     const [x, y] = nodePos(n); el.style.left = x + 'px'; el.style.top = y + 'px';
     el.innerHTML = `<div class="nm">${unlocked ? pick(n.name, s.act) : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'done' : ''}</div><div class="cs">${max ? '✓' : unlocked ? `${fmt(cost)} ${CUR[n.cur]}` : ''}</div>`;
     treeEl.appendChild(el);
   }
 }
-treeEl.addEventListener('click', (e) => {
-  const el = e.target.closest('.nd'); if (!el || dragMoved > 5) return;
-  const id = el.dataset.id; let n = 0;
-  for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) if (E.buy(s, id)) n++; else break;
-  if (n) { audio.buy(); applyBuy(id); boardSig = ''; renderBoard(); treeEl.querySelector(`[data-id="${id}"]`)?.classList.add('bought'); showTip(id, e); }
+function buyNode(id, times = 1) {
+  let n = 0;
+  for (let i = 0; i < times; i++) if (E.buy(s, id)) n++; else break;
+  if (n) { audio.buy(); applyBuy(id); boardSig = ''; renderBoard(); treeEl.querySelector(`[data-id="${id}"]`)?.classList.add('bought'); }
   else audio.no();
+  return n;
+}
+treeEl.addEventListener('click', (e) => {
+  const el = e.target.closest('.nd'); if (!el || dragMoved > 10) return;
+  const id = el.dataset.id;
+  if (lastPtr !== 'mouse') { selected = id; boardSig = ''; renderBoard(); audio.page(); return; }
+  if (buyNode(id, e.shiftKey ? 10 : 1)) showTip(id, e);
 });
+function tipHtml(id) {
+  const n = NODE[id], unlocked = E.nodeUnlocked(s, n);
+  return unlocked ? `<b>${pick(n.name, s.act)}</b><br>${pick(n.desc, s.act)}${n.max > 1 ? `<br><small>${E.lvl(s, id)} of ${n.max}</small>` : ''}${n.keep ? '<br><small>Kept when the clinic moves.</small>' : ''}` : '<b>???</b><br>Buy what it hangs from first.';
+}
 function showTip(id, e) {
-  const n = NODE[id]; if (!n) return;
-  const unlocked = E.nodeUnlocked(s, n);
-  tip.innerHTML = unlocked ? `<b>${pick(n.name, s.act)}</b><br>${pick(n.desc, s.act)}${n.max > 1 ? `<br><small>${E.lvl(s, id)} of ${n.max}</small>` : ''}${n.keep ? '<br><small>Kept when the clinic moves.</small>' : ''}` : '<b>???</b><br>Buy what it hangs from first.';
+  if (!NODE[id] || lastPtr !== 'mouse') return;
+  tip.innerHTML = tipHtml(id);
   tip.hidden = false; tip.style.left = Math.min(innerWidth - 270, e.clientX + 14) + 'px'; tip.style.top = Math.min(innerHeight - 110, e.clientY + 14) + 'px';
 }
+function showDetail(id) {
+  const n = NODE[id], d = $('detail'); if (!n) return;
+  const unlocked = E.nodeUnlocked(s, n), l = E.lvl(s, id), max = l >= n.max, cost = E.nodeCost(s, n);
+  $('dtext').innerHTML = tipHtml(id) + (unlocked && !max ? `<br><span class="cost">${fmt(cost)} ${CUR[n.cur]}</span>` : '');
+  $('dbuy').disabled = !unlocked || max || !E.canBuy(s, n); $('dbuy').textContent = max ? 'Done' : 'Buy';
+  $('dbuy10').hidden = n.max <= 1 || max; $('dbuy10').disabled = !E.canBuy(s, n);
+  d.hidden = false;
+}
+$('dbuy').addEventListener('click', () => { if (selected) buyNode(selected, 1); });
+$('dbuy10').addEventListener('click', () => { if (selected) buyNode(selected, 10); });
+$('dclose').addEventListener('click', () => { selected = null; $('detail').hidden = true; boardSig = ''; renderBoard(); });
 treeEl.addEventListener('mousemove', (e) => { const el = e.target.closest('.nd'); if (el) showTip(el.dataset.id, e); else tip.hidden = true; });
 treeEl.addEventListener('mouseleave', () => { tip.hidden = true; });
-let drag = null, dragMoved = 0;
-$('treewrap').addEventListener('pointerdown', (e) => { drag = { x: e.clientX - pan.x, y: e.clientY - pan.y }; dragMoved = 0; });
-addEventListener('pointermove', (e) => { if (!drag) return; const nx = e.clientX - drag.x, ny = e.clientY - drag.y; dragMoved += Math.abs(nx - pan.x) + Math.abs(ny - pan.y); pan = { x: nx, y: ny }; treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`; });
-addEventListener('pointerup', () => { drag = null; });
+// drag to pan; pinch or scroll to zoom
+let drag = null, dragMoved = 0, pinch = null;
+const ptrs = new Map();
+const local = (x, y) => { const r = wrap.getBoundingClientRect(); return [x - r.left, y - r.top]; };
+function zoomAt(cx, cy, z) { z = Math.max(0.4, Math.min(1.6, z)); const wx = (cx - pan.x) / pan.z, wy = (cy - pan.y) / pan.z; pan.z = z; pan.x = cx - wx * z; pan.y = cy - wy * z; applyPan(); }
+wrap.addEventListener('pointerdown', (e) => {
+  lastPtr = e.pointerType || 'mouse';
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 1) { drag = { x: e.clientX - pan.x, y: e.clientY - pan.y }; dragMoved = 0; }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; const [mx, my] = local((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: pan.z, wx: (mx - pan.x) / pan.z, wy: (my - pan.y) / pan.z }; drag = null; dragMoved = 99; }
+});
+addEventListener('pointermove', (e) => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()], [mx, my] = local((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    pan.z = Math.max(0.4, Math.min(1.6, pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d));
+    pan.x = mx - pinch.wx * pan.z; pan.y = my - pinch.wy * pan.z; applyPan();
+  } else if (drag) { const nx = e.clientX - drag.x, ny = e.clientY - drag.y; dragMoved += Math.abs(nx - pan.x) + Math.abs(ny - pan.y); pan.x = nx; pan.y = ny; applyPan(); }
+});
+const ptrEnd = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) drag = null; };
+addEventListener('pointerup', ptrEnd); addEventListener('pointercancel', ptrEnd);
+wrap.addEventListener('wheel', (e) => { e.preventDefault(); const [cx, cy] = local(e.clientX, e.clientY); zoomAt(cx, cy, pan.z * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 $('boardclose').addEventListener('click', closeBoard);
+$('planbtn').addEventListener('click', () => { if (busy) return; if ($('board').hidden) { if (!modalOpen()) openBoard(); } else closeBoard(); });
 
 function applyBuy(id) {
   const l = E.lvl(s, id);
@@ -241,7 +300,7 @@ function applyBuy(id) {
   if (id === 'pipes' && l === 1) log('Copper pipes now run from every chair to the big jar in reception.', 'good', 7);
   if (id === 'box' && l === 1) log('There\'s a donation box outside the front door now.', 'good', 7);
   if (id === 'furnace') log('The old boiler in the back room is lit.', 'bad', 7);
-  if (id === 'invite') log('You can invite people you meet in town now. Look at them and press E.', 'good', 8);
+  if (id === 'invite') log(`You can invite people you meet in town now. ${input.device === 'touch' ? 'Tap them' : `Look at them and ${ctl().use}`}.`, 'good', 8);
   if (id === 'study') { closeBoard(); actChange(2); }
   if (id === 'deep') { closeBoard(); actChange(3); }
   if (id === 'final') { closeBoard(); s.flags.final = 1; darkLines(S.FINAL_INTRO, () => darkButton('Go to the back room', () => { busy = false; input.enabled = true; save(); }), 2600); busy = true; }
@@ -256,6 +315,7 @@ function showBought() {
   world.furnace.visible = s.act >= 3;
   world.donation.visible = E.stat(s, 'box') > 0;
   world.van.visible = E.canMove(s);
+  if (world.van.visible && !s.seen['van' + s.town]) { s.seen['van' + s.town] = 1; log('A moving van is parked on the road outside. The clinic can move to a new town whenever you like.', s.act >= 3 ? 'bad' : 'good', 10); }
 }
 function actChange(a) {
   busy = true; input.releaseLock();
@@ -284,7 +344,9 @@ function decay() {
   if (posterAct !== s.act) {
     posterAct = s.act;
     world.posters.forEach((p, k) => { const [lines, face] = S.POSTERS[s.act - 1][k % 5]; p.material.map?.dispose(); p.material.map = posterTex(lines, face, s.act >= 3 ? '#e8dcd0' : '#fff6e8', s.act >= 3 ? '#8a1020' : '#e0607a'); p.material.needsUpdate = true; });
-    for (const pl of world.plants) pl.children.forEach((c, k) => { if (k) c.material = c.material.clone(), c.material.color.set(s.act >= 3 ? 0x6a5a3a : s.act === 2 ? 0x7a9a5a : 0x6aa86a); });
+    for (const pl of world.plants) pl.leafM.color.set(s.act >= 3 ? 0x6a5a3a : s.act === 2 ? 0x7a9a5a : 0x5f9e62);
+    if (world.snowman) { world.snowNose.visible = s.act < 2; world.snowHead.visible = s.act < 3; }
+    world.leafMat?.color.set(new THREE.Color(world.pal.leaf).lerp(new THREE.Color(0x5a5040), s.act >= 3 ? 0.6 : s.act === 2 ? 0.25 : 0));
     world.wallMats.lowM.color.set(s.act >= 3 ? 0x9aa898 : s.act === 2 ? 0xb0d0c4 : 0xbfe6d6);
     world.wallMats.wallM.color.set(s.act >= 3 ? 0xd8ccc0 : s.act === 2 ? 0xf2e6da : 0xfff2e4);
     world.wallMats.wallT.color.set(s.act >= 3 ? 0xc8ccc4 : s.act === 2 ? 0xdceae6 : 0xeaf6f2);
@@ -330,15 +392,24 @@ function machinePrompt(i) {
   return 'Empty chair';
 }
 const followers = () => people.filter((p) => p.state === 'follow');
-function lookPerson() {
+const _v3 = new THREE.Vector3();
+function lookPerson(ndc = null) {
   const p = world.player, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-  let best = null, bs = 0;
+  let best = null, bs = -1e9;
   for (const q of people) {
     if (!['wander', 'waiting', 'escape', 'linger', 'goto'].includes(q.state) || q.gone) continue;
     const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
-    if (d > E.stat(s, 'reach') + 1.2) continue;
-    const dot = (dx * fx + dz * fz) / (d || 1); if (dot < 0.8) continue;
-    const sc = dot - d * 0.05; if (sc > bs) { bs = sc; best = q; }
+    if (d > E.stat(s, 'reach') + (ndc ? 2 : 1.2)) continue;
+    if (ndc) {
+      // how close the tap was to them on screen
+      let m = 1e9;
+      for (const hy of [0.6, 1.1, 1.5]) { _v3.set(q.x, q.y + (q.state === 'waiting' ? hy * 0.7 : hy), q.z).project(world.camera); if (_v3.z < 1) m = Math.min(m, Math.hypot((_v3.x - ndc[0]) * world.camera.aspect, _v3.y - ndc[1])); }
+      if (m > 0.32) continue;
+      const sc = -m - d * 0.02; if (sc > bs) { bs = sc; best = q; }
+    } else {
+      const dot = (dx * fx + dz * fz) / (d || 1); if (dot < 0.8) continue;
+      const sc = dot - d * 0.05; if (sc > bs) { bs = sc; best = q; }
+    }
   }
   return best;
 }
@@ -351,17 +422,17 @@ function personPrompt(q) {
   return q.name;
 }
 function useOnPerson(q) {
-  if (q.state === 'escape') { q.state = 'follow'; q.slot = followers().length; q.fought = false; s.caught++; audio.hurt(); say(S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), q.name); return; }
+  if (q.state === 'escape') { q.state = 'follow'; q.slot = followers().length - 1; q.fought = false; s.caught++; audio.hurt(); say(S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), q.name); return; }
   if (followers().length >= E.stat(s, 'sack')) { hint('You can\'t bring any more at once.', 2); return; }
   if (q.state === 'waiting' || q.volunteer) { if (q.seat) { q.seat.taken = null; q.seat = null; } q.state = 'follow'; q.slot = followers().length - 1; say(S.rand(['"Oh! My turn?"', '"Lead the way, doctor."', '"Is it going to hurt?"']), q.name); return; }
   if (q.pale) { say(S.rand(['"..."', '"I already went."', '"Hello doctor."']), q.name); return; }
   if (E.stat(s, 'invite')) { q.state = 'follow'; q.volunteer = true; q.slot = followers().length - 1; say(S.rand(['"The clinic? Sure, why not!"', '"I have heard good things!"', '"Well... alright."', '"My friend went there. I haven\'t seen her since."']), q.name); }
   else say(S.rand(['"Morning!"', '"Lovely day for it."', '"Is that the new clinic?"']), q.name);
 }
-function use() {
+function use(ndc = null) {
   if (!world) return;
-  const h = world.pickAt(E.stat(s, 'reach') + 1.0);
-  const q = lookPerson();
+  const h = world.pickAt(E.stat(s, 'reach') + 1.0, ndc);
+  const q = lookPerson(ndc);
   if (q && (!h || h.type === 'machine' && !followers().length)) { useOnPerson(q); return; }
   if (!h) return;
   switch (h.type) {
@@ -372,11 +443,11 @@ function use() {
     case 'test': {
       if (s.flags.final) { ending(); break; }
       const v = E.selfTest(s);
-      if (v) { audio.giggle(); flash(s.act >= 3 ? '#600' : '#ffe890', 0.5, 700); log(selfLine(), s.act >= 3 ? 'bad' : 'good', 6); world.burst(-2.4, 1.4, -15, 0xffd860, 20, 2); }
+      if (v) { audio.whirr(); audio.giggle(); flash(s.act >= 3 ? '#600' : '#ffe890', 0.5, 700); log(selfLine(), s.act >= 3 ? 'bad' : 'good', 6); world.burst(-2.4, 1.4, -15, 0xffd860, 20, 2); }
       else audio.no();
       break;
     }
-    case 'furnace': if (carryBody) {
+    case 'furnace': if (!carryBody) { hint(s.act >= 3 ? 'It\'s warm. It wants feeding.' : 'An old boiler. It\'s warm.', 2); break; } {
       const got = E.stat(s, 'furnace') ? 3 * E.stat(s, 'soulMult') : 0;
       E.earn(s, { sp: 0, joy: 0, soul: got }); dropPerson(carryBody); carryBody = null;
       audio.boom(); world.furnaceLight.intensity = 14; world.burst(2.6, 0.8, -14.4, 0xff6020, 30, 3);
@@ -405,13 +476,17 @@ function useMachine(i) {
   }
   let did = false;
   if (m.tank.n) {
-    const got = E.empty(s, m); did = true; audio.amber();
+    const got = E.empty(s, m); did = true; audio.pour(); audio.amber();
     world.burst(w.x - w.f * 0.9, 1.2, w.z, tierColor(got), 14, 2);
     const parts = []; if (got.sp) parts.push(`+${fmt(got.sp)} sparkle`); if (got.joy) parts.push(`+${fmt(got.joy)} joy`); if (got.soul) parts.push(`+${fmt(got.soul)} souls`);
     hint(parts.join('  '), 1.6);
   }
   const f = followers();
-  if (f.length && !personIn(m)) { seatPerson(f[0], i); followers().forEach((q, k) => { q.slot = k; }); return; }
+  if (f.length && !personIn(m)) {
+    const near = f.find((q) => Math.hypot(q.x - w.x, q.z - w.z) < 4.5);
+    if (near) { seatPerson(near, i); followers().forEach((q, k) => { q.slot = k; }); return; }
+    if (!did) { hint(`Wait for ${f[0].name} to catch up.`, 2); return; }
+  }
   const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - itemsWaiting(m);
   if (s.carry.length && room > 0) { for (const k of s.carry.splice(0, room)) m.hop.push({ k }); audio.pick(1); did = true; }
   if (!did && !m.cur) hint(s.carry.length ? 'It\'s full up.' : 'Find something to put in it.', 2);
@@ -449,7 +524,7 @@ function findSeat(p) {
   const seat = world.seats.slice(0, E.stat(s, 'waiting')).find((st) => !st.taken);
   if (!seat) { p.state = 'wander'; p.volunteer = false; return; }
   seat.taken = p.id; p.seat = seat;
-  goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitY = 0.54; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.06, seat.z - Math.cos(seat.yaw) * 0.06, seat.yaw, 0.54); });
+  goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.07, seat.z - Math.cos(seat.yaw) * 0.07, seat.yaw, seat.top); });
 }
 function checkin() {
   if (!E.stat(s, 'checkin')) return;
@@ -491,11 +566,11 @@ function finished(e) {
     audio.squelch();
     for (let k = 0; k < 3; k++) world.stain(w.x + w.f * (0.3 + Math.random() * 0.9), w.z + (Math.random() - 0.5) * 1.4, 1 + Math.random());
     world.stain(-w.f * 7.85, w.z + (Math.random() - 0.5) * 1.2, 1.3, w.f * Math.PI / 2);
-    if (p) { makeDead(p.parts); p.dead = true; p.state = 'body'; s.machines[e.i].body = { ...e.who, id: p.id }; }
+    if (p) { p.makeDead(); p.state = 'body'; p.sitKind = 'dead'; s.machines[e.i].body = { ...e.who, id: p.id }; }
     return;
   }
   if (p) {
-    makePale(p.parts); p.machine = -1; p.volunteer = false;
+    p.makePale(); p.machine = -1; p.volunteer = false;
     p.x = w.front.x; p.z = w.front.z;
     if (Math.random() < 0.5) say(S.rand(S.LEAVING), p.name);
     goTo(p, 'out', [0, 5], (q) => { q.state = 'wander'; q.wp = 3; });
@@ -543,7 +618,11 @@ function ending() {
 }
 
 // ---------------------------------------------------------------- settings
-$('settingsbtn').addEventListener('click', () => { $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality; openModal('settings'); });
+$('settingsbtn').addEventListener('click', () => {
+  $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality;
+  $('controls').textContent = input.device === 'touch' ? 'Drag to look, left thumb to walk (push to the edge to hurry), tap things or press Use to use them, Plan for the clinic plan.' : input.device === 'gamepad' ? 'Left stick to walk, right stick to look, A to use, Y for the clinic plan, left trigger to hurry.' : 'WASD to walk, mouse to look, Shift to hurry, E or click to use, Tab for the clinic plan.';
+  openModal('settings');
+});
 $('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
 $('vol').addEventListener('input', (e) => { prefs.vol = +e.target.value; audio.setVolume(prefs.vol); savePrefs(); });
 $('quality').addEventListener('change', (e) => { prefs.quality = e.target.value; savePrefs(); hint('Takes effect next time the game opens.', 3); });
@@ -554,15 +633,39 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- guidance
+const CTL = {
+  keyboard: { look: 'Click to look around', walk: 'WASD to walk', use: 'press E', key: 'E', plan: 'press Tab' },
+  touch: { look: 'Drag to look around', walk: 'left thumb to walk', use: 'tap it', key: 'tap', plan: 'tap Plan' },
+  gamepad: { look: 'Right stick to look', walk: 'left stick to walk', use: 'press A', key: 'A', plan: 'press Y' },
+};
+const ctl = () => CTL[input.device] || CTL.keyboard;
 function guide() {
-  const g = s.seen;
+  const g = s.seen, c = ctl();
   if (!g.g1 && !world.inside()) { g.g1 = 1; hint('Things are lying about town. Walk near them to pick them up.', 5); }
-  else if (!g.g2 && s.carry.length) { g.g2 = 1; hint('Take them to the chair in the back room of the clinic and press E.', 5); }
-  else if (!g.g3 && s.machines[0].tank.n) { g.g3 = 1; hint('Empty the chair\'s jar (E) to collect the sparkle.', 5); }
-  else if (!g.g4 && s.sparkle >= 10) { g.g4 = 1; hint('Spend sparkle on the clinic plan, on the wall in reception (or press Tab).', 6); }
+  else if (!g.g2 && s.carry.length) { g.g2 = 1; hint(`Take them to the chair in the back room of the clinic and ${c.use}.`, 5); }
+  else if (!g.g3 && s.machines[0].tank.n) { g.g3 = 1; hint(`Empty the chair's jar (${c.key}) to collect the sparkle.`, 5); }
+  else if (!g.g4 && s.sparkle >= 10) { g.g4 = 1; hint(`Spend sparkle on the clinic plan, on the wall in reception (or ${c.plan}).`, 6); }
+}
+// one line saying what to do next
+function goalText() {
+  if (s.flags.final) return 'Go to the back room';
+  if (carryBody) return 'Take them to the boiler at the back';
+  const f = followers();
+  if (f.length) return `Take ${f[0].name} to an empty chair`;
+  if (s.machines.some((m, i) => i < E.chairs(s) && m.tank.n >= E.stat(s, 'tank'))) return 'A jar is full. Empty it';
+  if (s.carry.length >= bag()) return 'Pockets full. Load a chair in the back room';
+  const cheap = NODES.filter((n) => E.nodeVisible(s, n) && E.nodeUnlocked(s, n) && E.lvl(s, n.id) < n.max && n.cur !== 'findings').map((n) => [n, E.nodeCost(s, n)]).filter(([n, c]) => s[n.cur] >= c);
+  if (cheap.length && s.sparkle >= 10) return 'Something on the clinic plan is ready to buy';
+  if (s.act >= 2 && people.some((q) => q.state === 'waiting') && !E.stat(s, 'checkin')) return 'Someone is waiting in reception';
+  if (s.carry.length) return 'Load what you carry into a chair';
+  if (E.canMove(s) && E.willing(s) < 0.35) return 'The van outside can move the clinic';
+  const gate = NODE[s.act === 1 ? 'study' : s.act === 2 ? 'deep' : 'final'];
+  if (s.act === 1 && s.sparkle < 10 && !Object.keys(s.up).length) return 'Find things around town';
+  return `Work towards: ${pick(gate.name, s.act)}`;
 }
 
 // ---------------------------------------------------------------- every frame
+const trail = {}; let doorNear = false;
 let saveT = 10, uiT = 0, promptT = 0, nightT = 30, collectT = 0, guideT = 1, decayT = 0, heartT = 0, flickT = 0, chatT = 50;
 function frame(dt) {
   if (!world) return;
@@ -579,8 +682,12 @@ function frame(dt) {
     let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1);
     const moved = world.move(dt, k.x, k.y, speed);
     if (moved && Math.floor(p.bob / Math.PI) !== Math.floor((p.bob - moved * 2.6) / Math.PI)) audio.step2();
-    for (const e of k.events) if (e === 'use') use();
+    for (const e of k.events) if (e === 'use') use(); else if (e?.tap) use(e.tap);
   }
+  for (const e of k.events) if (e === 'plan' && !busy) { if (!$('board').hidden) closeBoard(); else if (!modalOpen()) openBoard(); }
+  // a trail, while you carry someone
+  if (carryBody && Math.hypot(p.x - (trail.x ?? p.x), p.z - (trail.z ?? p.z)) > 0.7) { trail.x = p.x; trail.z = p.z; if (Math.random() < 0.7) world.stain(p.x + (Math.random() - 0.5) * 0.3, p.z + (Math.random() - 0.5) * 0.3, 0.45); }
+  else if (!carryBody) { trail.x = p.x; trail.z = p.z; }
   // picking things up as you walk past
   if ((collectT -= dt) <= 0) {
     collectT = 0.1;
@@ -612,13 +719,18 @@ function frame(dt) {
   // flickering lights, later on
   if (s.act >= 2 && (flickT -= dt) <= 0) {
     flickT = s.act >= 3 ? 0.05 + Math.random() * 0.4 : 0.5 + Math.random() * 3;
-    for (const L of world.ceilLights) { const off = Math.random() < (s.act >= 3 ? 0.25 : 0.05); L.l.intensity = off ? 0.2 : s.act >= 3 ? 2 : 3; L.panel.material.color.set(off ? 0x7a7a70 : 0xfffdf0); }
+    world.lights.forEach((l, i) => { const off = Math.random() < (s.act >= 3 ? 0.25 : 0.05); l.intensity = off ? 0.4 : s.act >= 3 ? 3 : 5; for (const j of [[0, 1], [2, 3, 6], [4, 5]][i]) world.ceilLights[j].panel.material.color.set(off ? 0x6a6a60 : 0xfffdf0); });
   }
   world.furnaceLight.intensity = Math.max(s.act >= 3 ? 2 + Math.sin(world.time * 7) * 0.6 : 0, world.furnaceLight.intensity - dt * 8);
   world.testLight.material.color.set(s.flags.final ? (Math.floor(world.time * 3) % 2 ? 0xff2020 : 0x400000) : s.selfT > 0 ? 0xc04040 : 0x7ad87a);
   drawChairs(dt);
+  world.agents = people; world.doorLocked = E.stat(s, 'locks') > 0;
+  world.setHeld(s.carry, !!carryBody);
+  const wasNear = doorNear; doorNear = Math.hypot(p.x, p.z) < 2.4; if (doorNear && !wasNear && s.act < 3) audio.chime();
   world.update(dt);
   audio.tick(night);
+  audio.setHum(humNear < 8 ? 1 - humNear / 8 : 0);
+  audio.setWind(world.inside() ? 0 : s.act >= 3 ? 1 : 0.5);
   // what you're looking at
   if ((promptT -= dt) <= 0) {
     promptT = 0.12;
@@ -638,6 +750,7 @@ function frame(dt) {
     $('r-soul').hidden = s.act < 3; $('soul').textContent = fmt(s.soul);
     $('r-fi').hidden = !s.moves && !s.findings; $('fi').textContent = fmt(s.findings);
     const ct = carryText(); $('carry').textContent = ct; $('carry').hidden = !ct;
+    const gl = goalText(); $('goal').textContent = gl; $('goal').hidden = !gl;
     const fl = followers(); $('follow').hidden = !fl.length; $('follow').textContent = fl.length ? `With you: ${fl.map((q) => q.name).join(', ')}` : '';
     $('mood').hidden = s.act < 2; $('moodbar').style.width = E.willing(s) * 100 + '%';
     $('moodtxt').textContent = s.act < 2 ? '' : E.willing(s) > 0.7 ? 'The town is happy to help' : E.willing(s) > 0.35 ? 'The town is getting nervous' : E.canMove(s) ? 'The town is afraid. Time to move on?' : 'The town is afraid';
@@ -682,8 +795,10 @@ function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   try { frame(dt); } catch (e) { console.error(e); }
 }
-function boot() {
+async function boot() {
   if (!world) { darkLines(['This game needs WebGL, which this browser has turned off.'], () => {}); return; }
+  // the signs and posters are painted with the game's font, so wait (briefly) for it
+  try { await Promise.race([Promise.all(['bold 30px Fredoka', '600 22px Fredoka'].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]); } catch { /* draw with what we have */ }
   buildWorld();
   applyAct();
   const away = (Date.now() - (s.lastSeen || Date.now())) / 1000;
@@ -693,13 +808,14 @@ function boot() {
   for (let k = 0; k < 3; k++) world.spawnItem('toy');
   if (s.flags.ended) { ending(); requestAnimationFrame(loop); return; }
   if (!s.seen.intro) {
-    darkLines(S.INTRO, () => darkButton('Open the clinic', () => { s.seen.intro = 1; input.enabled = true; audio.init(); audio.setMode('hub'); hint('Click to look around · WASD to walk · E to use', 6); save(); }), 2300);
+    darkLines(S.INTRO, () => darkButton('Open the clinic', () => { s.seen.intro = 1; input.enabled = true; audio.init(); audio.setMode('hub'); { const c = ctl(); hint(input.device === 'touch' ? 'Drag to look around · left thumb to walk · tap things to use them' : `${c.look} · ${c.walk} · ${c.use} to use things`, 7); } save(); }), 2300);
   } else {
     $('dark').classList.add('gone'); input.enabled = true;
     if (s.flags.final) log('The test chair is waiting for you.', 'bad', 8);
   }
   cameBack(away);
-  document.fonts?.ready.then(() => { posterAct = 0; decay(); });
+  window.__ready = true;
+  document.fonts?.ready.then(() => { world.drawSign(); world.setTownName(TOWNS[Math.min(s.town, 3)]); posterAct = 0; decay(); boardSig = ''; });
   requestAnimationFrame(loop);
 }
 boot();
@@ -711,7 +827,7 @@ window.__game = {
   give(sp = 1e6, joy = 0, soul = 0, findings = 0) { s.sparkle += sp; s.joy += joy; s.soul += soul; s.findings += findings; },
   buy(id, n = 1) { let k = 0; for (let i = 0; i < n; i++) { const nd = NODE[id]; s[nd.cur] += E.nodeCost(s, nd); if (E.buy(s, id)) { k++; applyBuy(id); } } return k; },
   setAct(a) { s.act = a; applyAct(); posterAct = 0; decay(); },
-  use, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
+  use, lookPerson, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
   look(x, z, yaw, pitch = 0) { const p = world.player; p.x = x; p.z = z; p.yaw = yaw; p.pitch = pitch; },
   tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
   get carryBody() { return carryBody; },

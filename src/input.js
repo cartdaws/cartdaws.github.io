@@ -3,8 +3,8 @@
 //    (some embedded frames refuse it), hold the left button and drag to look.
 //  - Touch: a joystick that appears where your left thumb lands, drag anywhere
 //    on the right to look, and on-screen buttons.
-//  - Gamepad: left stick move, right stick look, A use, B crouch, X throw,
-//    Y flashlight, left trigger run, Start pause.
+//  - Touch: a quick tap uses whatever is under your finger.
+//  - Gamepad: left stick move, right stick look, A use, Y or Start for the plan, left trigger to hurry.
 // The game reads it once per frame with consume().
 
 const DEAD = 0.16;
@@ -23,7 +23,7 @@ export class Input {
     this.held = false;
     this.ignore = 'button, input, select, label, [data-btn], .modal, #panel, #dark, #crash, #ending, #paneltoggle, #bar';
     this.stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
-    this.lookTouch = { id: null, x: 0, y: 0 };
+    this.lookTouch = { id: null, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: 0 };
     this.touchRun = false;
     this.pad = { prev: [], move: { x: 0, y: 0 }, run: false };
     this.touchLayer = touchLayer;
@@ -36,7 +36,7 @@ export class Input {
 
   // ------------------------------------------------ keyboard
   bindKeyboard() {
-    const map = { KeyE: 'use', KeyF: 'flash', KeyG: 'throw', KeyC: 'crouch' };
+    const map = { KeyE: 'use', Enter: 'use' };
     addEventListener('keydown', (e) => {
       this.device = 'keyboard';
       if (e.repeat) return;
@@ -62,8 +62,8 @@ export class Input {
     addEventListener('mousedown', (e) => {
       if (!this.enabled || e.target.closest?.(this.ignore)) return;
       this.device = 'keyboard';
-      if (e.button === 2) this.emit('throw');
       if (e.button === 0) this.held = true;
+      if (e.button === 0 && this.locked) this.emit('use');
       if (e.button === 0 && !this.locked) {
         this.requestLock();
         this.dragging = true;
@@ -101,12 +101,12 @@ export class Input {
       document.body.classList.add('touch');
       L.setPointerCapture?.(e.pointerId);
       if (e.clientX < innerWidth * 0.42 && this.stick.id === null) {
-        Object.assign(this.stick, { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+        Object.assign(this.stick, { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, t: performance.now(), moved: 0 });
         base.style.transform = `translate(${e.clientX - 60}px, ${e.clientY - 60}px)`;
         knob.style.transform = 'translate(0px, 0px)';
         base.classList.add('on');
       } else if (this.lookTouch.id === null) {
-        Object.assign(this.lookTouch, { id: e.pointerId, x: e.clientX, y: e.clientY });
+        Object.assign(this.lookTouch, { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: 0 });
       }
       e.preventDefault();
     });
@@ -114,6 +114,7 @@ export class Input {
       if (e.pointerId === this.stick.id) {
         let dx = e.clientX - this.stick.ox, dy = e.clientY - this.stick.oy;
         const d = Math.hypot(dx, dy), max = 55;
+        this.stick.moved = Math.max(this.stick.moved, d);
         if (d > max) { dx *= max / d; dy *= max / d; }
         this.stick.x = dx / max; this.stick.y = dy / max;
         knob.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -121,16 +122,20 @@ export class Input {
         this.lookX += (e.clientX - this.lookTouch.x) * 0.0055;
         this.lookY += (e.clientY - this.lookTouch.y) * 0.0055;
         this.lookTouch.x = e.clientX; this.lookTouch.y = e.clientY;
+        this.lookTouch.moved = Math.max(this.lookTouch.moved, Math.hypot(e.clientX - this.lookTouch.sx, e.clientY - this.lookTouch.sy));
       }
       e.preventDefault();
     });
+    // a quick tap that barely moved uses whatever is under the finger
+    const tap = (t0, moved, e) => { if (e.type === 'pointerup' && moved < 14 && performance.now() - t0 < 350) this.emit({ tap: [e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1] }); };
     const end = (e) => {
       if (e.pointerId === this.stick.id) {
+        tap(this.stick.t, this.stick.moved, e);
         this.stick.id = null; this.stick.x = 0; this.stick.y = 0;
         base.classList.remove('on');
         base.style.transform = ''; knob.style.transform = '';
       }
-      if (e.pointerId === this.lookTouch.id) this.lookTouch.id = null;
+      if (e.pointerId === this.lookTouch.id) { tap(this.lookTouch.t, this.lookTouch.moved, e); this.lookTouch.id = null; }
     };
     L.addEventListener('pointerup', end);
     L.addEventListener('pointercancel', end);
@@ -172,7 +177,7 @@ export class Input {
     this.lookX += Math.sign(lx) * lx * lx * 2.8 * dt;
     this.lookY += Math.sign(ly) * ly * ly * 2.0 * dt;
     this.pad.run = pressed(6) || pressed(10);
-    const edges = { 0: 'use', 1: 'crouch', 2: 'throw', 3: 'flash', 9: 'pause', 8: 'pause' };
+    const edges = { 0: 'use', 3: 'plan', 9: 'plan', 8: 'plan' };
     for (const [i, ev] of Object.entries(edges)) {
       const now = pressed(+i);
       if (now && !this.pad.prev[i]) this.emit(ev);
@@ -204,9 +209,9 @@ export class Input {
   // How to name a button for whatever device was used last.
   label(action) {
     const L = {
-      keyboard: { use: 'E', flash: 'F', throw: 'G', crouch: 'C' },
-      touch: { use: 'USE', flash: 'LIGHT', throw: 'THROW', crouch: 'CROUCH' },
-      gamepad: { use: 'A', flash: 'Y', throw: 'X', crouch: 'B' },
+      keyboard: { use: 'E', plan: 'Tab' },
+      touch: { use: 'Use', plan: 'Plan' },
+      gamepad: { use: 'A', plan: 'Y' },
     };
     return L[this.device][action];
   }
