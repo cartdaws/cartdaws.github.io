@@ -20,6 +20,8 @@ export class Input {
     this.lockFailed = false;
     this.dragging = false;
     this.enabled = false;
+    this.held = false;
+    this.ignore = 'button, input, select, label, [data-btn], .modal, #panel, #dark, #crash, #ending, #paneltoggle, #bar';
     this.stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
     this.lookTouch = { id: null, x: 0, y: 0 };
     this.touchRun = false;
@@ -58,15 +60,16 @@ export class Input {
     document.addEventListener('pointerlockerror', () => { this.lockFailed = true; });
     addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousedown', (e) => {
-      if (!this.enabled || e.target.closest?.('button, input, select, label, [data-btn], #note, .screen')) return;
+      if (!this.enabled || e.target.closest?.(this.ignore)) return;
       this.device = 'keyboard';
       if (e.button === 2) this.emit('throw');
+      if (e.button === 0) this.held = true;
       if (e.button === 0 && !this.locked) {
         this.requestLock();
         this.dragging = true;
       }
     });
-    addEventListener('mouseup', (e) => { if (e.button === 0) this.dragging = false; });
+    addEventListener('mouseup', (e) => { if (e.button === 0) { this.dragging = false; this.held = false; } });
     addEventListener('mousemove', (e) => {
       if (!this.enabled) return;
       if (this.locked || this.dragging) { this.lookX += e.movementX * 0.0022; this.lookY += e.movementY * 0.0022; }

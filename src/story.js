@@ -1,72 +1,141 @@
-// Everything the store says to you, and everything earlier shoppers left behind.
+// Everything the game says. Please don't read this before playing.
+import { fmtTime, clock } from './num.js';
 
-// The way out comes flat-packed, in this many parts.
-export const PARTS = 5;
+export const TITLE = 'Bloomhaven';
 
-// Found in order. Each one is a note from someone who was here before you.
-export const NOTES = [
-  'Day 1. Came in for a lamp. Couldn\'t find the way out. Asked a member of staff and it just smiled at me. Going to ask again tomorrow.\n\n— M.',
-  'They don\'t move while you watch them. I tested it. Stared at one for an hour until my eyes watered.\n\nIt was closer when I blinked.',
-  'If you hear CLICKING, stop. Don\'t run. Crouch and wait.\n\nThe tall one in the suit can\'t see. It listens.',
-  'Wardrobes work. Under the beds works.\n\nBut not if they see you climb in. Ask me how I know. Actually, don\'t.',
-  'The mannequins in the showrooms. They are not where they were last night.\n\nKeep your torch ON them. They cannot move while something is looking. Never turn your back on one in the dark.',
-  'There are people standing in the walkways at night. Not staff. Customers, like us. Heads down. Bags still in their hands.\n\nDo NOT shine your torch on them. Not for more than a second. They look up. And then they scream.',
-  'Threw a mug down an aisle and every one of them went to look. Every single one.\n\nPick things up. Break them somewhere you are not.',
-  'There\'s food on the shelves every morning. Who restocks it?\n\nI have never once seen a delivery.',
-  'Day 9. Walked in a straight line for six hours. The aisle numbers came round again. Aisle 23 three times.\n\nThe store is not a building. It is a loop.',
-  'Turn your torch off when you can. They see the light from much further away than they can see you. Don\'t stand under the lights that still work.\n\nCrouch behind the sofas. Low things hide you if you are low too. And they can\'t see behind them.',
-  'Found a family living in Bedrooms. Their little girl asked me if I was "staff yet".\n\nI didn\'t sleep that night. I don\'t think I have slept since.',
-  'Someone has written in pen under a restaurant table:\n\nTHE DOOR COMES IN FIVE PARTS. THE INSTRUCTIONS ARE WRONG. HOLD IT TOGETHER ANYWAY.',
-  'The announcer knows my name. It said it last night, very softly, between the chimes.\n\nI never told anyone in here my name.',
-  'The old man had four of the five boxes. He kept them under a bed in Bedrooms and slept on top of them.\n\nThe next morning he was wearing red. The boxes were gone.',
-  'Assembling it is loud. Every bang of the hammer, they all come running. Get it done fast, or hide and come back.',
-  'If you are reading this, I made it to the collection point. Or I am wearing red now.\n\nEither way, I\'m sorry. Keep going.\n\n— M.',
+export const INTRO = [
+  'You wake up.',
+  'It is warm, and it smells of soil.',
+  'There is a flower.',
 ];
-export const BLANK_NOTE = 'A receipt. Every line on it is blank except the last:\n\nTHANK YOU FOR STAYING.';
-
-// What the speakers say when the store closes, by night number.
-export const CLOSING = [
-  'Attention. The store is now closed. Please make your way to the nearest exit. Staff will assist you.',
-  'Attention. The store is now closed. Customers remaining in the store will be assisted.',
-  'Attention. Please remain still. Our night manager is on the floor.',
-  'Attention. The store has always been closed.',
-  'Attention. This is your final night as a customer.',
+// what the dark says while you feel around
+export const DARK = {
+  1: 'Your fingers find something soft.',
+  3: 'It leans into your hand.',
+  6: 'Petals. You are counting petals.',
+  9: 'It is warm. It likes this.',
+};
+// what waking up says after each replant
+export const REWAKE = [
+  ['You wake up.', 'It is warm, and it smells of soil.', 'There is a flower.'],
+  ['You wake up.', 'It is warm, and it smells of soil.', 'There is a flower. You have done this before.'],
+  ['You wake up again.', 'The soil is wet.', 'There is a flower. She is counting.'],
+  ['You wake up again.', 'You can still taste the soil.', 'There is a flower. It remembers you.'],
+  ['You wake up.', 'You never really slept.', 'There is a flower. There is always a flower.'],
 ];
 
-// What they say when it opens again, by day number (day 2 onwards).
-export const OPENING = [
-  null,
-  'Good morning. The store is now open. Thank you for staying with us.',
-  'Good morning. We noticed you stayed the night. That\'s alright. Many do.',
-  'Good morning. Today only, everything is on offer. Prices have never been lower.',
-  'Good morning. Have you considered a career with us? We provide the uniform.',
+export const SENSE = {
+  sight: 'You open your eyes. A little glasshouse, and a little flower, just for you.',
+  hearing: 'A music box is playing somewhere. It is lovely.',
+  color: 'Morning light pours in. Everything is so green!',
+  legs: 'Your legs are stiff, as if you had been kneeling here a long time.',
+  touch: 'Your hands know what to do.',
+};
+
+export const ROOM = {
+  hall: 'The key turns. The Long Hall smells of roses.',
+  sunroom: 'The Sun Room! The lamp in the dome is so bright you cannot look at it for long.',
+  library: 'The Seed Library. Rows of little drawers, and a desk with a locked cabinet.',
+  cellar: 'The hatch in the nursery floor is open. Warm air comes up from below.',
+};
+
+// Letters from Mother, at milestones. key: [condition text id, text]
+export const MOTHER = {
+  first: 'Good morning, little gardener! Welcome to Bloomhaven. Water the flowers and they will love you back. ♥ Mother',
+  sprout: 'The sprouts are here to help! Be kind to them. They are very small. ♥ Mother',
+  hall: 'You are doing SO well. I knew you would. The last gardener was slow. ♥ Mother',
+  sunroom: 'Please don\'t look at the lamp. It is not for looking at. ♥ Mother',
+  library: 'Read as much as you like, sweetheart. Not the cabinet. ♥ Mother',
+  moon: 'Moonblooms are shy, like you were. Don\'t stare at them. ♥ Mother',
+  compost: 'Some sprouts are ready to help in a different way. Don\'t be sad. It\'s what they\'re for. ♥ Mother',
+  act2: 'Oh dear. You saw. That\'s alright. Everyone sees, eventually. Keep watering. ♥ Mother',
+  heart: 'Can you feel them beating? That\'s me. I\'m in all of them. ♥ Mother',
+  replant: 'You can always start again. You always do. ♥ Mother',
+  trowel: 'Weeds are just flowers nobody wanted. Hit them anyway. ♥ Mother',
+  shears: 'What are those for, sweetheart? Put them down. ♥ Mother',
+};
+
+export const SPROUT_LINES = [
+  'hi!!', 'water water water!', 'we love you!', 'do you like it here?', 'you\'re the best gardener!',
+  'the flowers are happy!', 'can I help?', 'yay!', 'we like you more than the last one',
+  'the last one liked it here too', 'don\'t go in the cellar :)', 'mother is watching! say hi!',
+];
+export const SPROUT_LINES_2 = [
+  'it\'s cold in the soil', 'my name was Daniel', 'please don\'t compost me', 'i had a dog. is my dog ok?',
+  'i came in for a sunflower', 'how long have I been here', 'she makes us small', 'it doesn\'t hurt after the first day',
+  'you\'re going to be one of us', 'i can still feel my legs', 'we were all gardeners', 'she sings to us at night',
+];
+export const SPROUT_NIGHT = (t) => [
+  `it's ${t}. you should be asleep`, 'why are you still up?', 'mother doesn\'t sleep either',
+  'we can see you through the screen', `${t}... the soil is loudest at ${t}`,
 ];
 
-export const EXIT_OPEN =
-  'Customer number one one four seven, your order is complete. Please take it to the collection point for assembly. Follow the arrows.';
-export const FINALE =
-  'Attention. Customer one one four seven is trying to leave. Staff, please assist.';
-export const ASSEMBLING =
-  'Attention. A customer is assembling an exit. This is not permitted. All staff to the collection point.';
-
-// When a part of the way out is ready for pickup, by part number.
-export const PART_READY = [
-  'Customer number one one four seven, part one of your order is ready for pick-up. Please follow the arrows on the floor.',
-  'Customer one one four seven, part two of your order is ready. The arrows will show you the way.',
-  'Part three of five is ready. We have moved it somewhere you will need to walk.',
-  'Part four is ready. Please hurry. Other customers have been asking about it.',
-  'Your final part is ready, one one four seven. It is a long way from where you are standing.',
+export const COMPOST = [
+  'A sprout hopped into the compost bin! It\'s helping the soil! :)',
+  'Another sprout helped the soil. You heard it giggle. Then a crunch.',
+  'A sprout looked at you before it jumped in. It was crying.',
 ];
-// After picking one up.
-export const PART_TAKEN = (n, night) => n >= PARTS
-  ? 'That is every part.'
-  : `Part ${n} of ${PARTS}. The next part will be ready when the store ${night ? 'opens' : 'closes'}.`;
-
-// Played once around the middle of each day.
-export const MIDDAY = [
-  'The restaurant is now serving. Please do not ask what.',
-  'Would the owner of a blue car please return to it. It has been waiting a very long time.',
-  'A reminder that children must be supervised at all times. Unsupervised children will be assembled.',
-  'Lost something? Our lost and found department is full. Please stop losing things.',
-  'Thank you for shopping with us. You will be shopping with us for some time.',
+export const COMPOST_2 = [
+  'The bin took another one. Sap runs down the side.',
+  'It screamed this time. They don\'t usually scream.',
+  'Composted. The bin is warm and it is breathing.',
 ];
+
+// The previous gardener. Each letter hides a number. The cabinet wants them in order.
+export const WREN = {
+  nursery: { day: 14, text: 'Day 14.\nThe daisies sang this morning! I counted EIGHT new buds on the table. Mother says I\'m her favourite.\n— Wren' },
+  hall: { day: 3, text: 'Day 3.\nI found SIX sprouts asleep in the roses, in a little pile. So cute!! Mother says not to wake them.\n— Wren' },
+  sunroom: { day: 21, text: 'Day 21.\nI tried to look at the lamp. FOUR seconds. Then I couldn\'t see for an hour. There is something in the dome.\n— Wren' },
+  library: { day: 9, text: 'Day 9.\nThe hatch in the floor is TWO steps from the table. It was warm. I didn\'t open it. I\'m going to tomorrow.\n— Wren' },
+};
+export const CODE = '6284'; // days 3, 9, 14, 21
+export const CABINET_HINT = 'A small brass dial with four numbers. Scratched into the wood: "my days, in order"';
+export const CABINET_OPEN = 'Inside: a photograph of a person kneeling at the table where you woke up. Their hands are in the soil up to the wrists. On the back:\n\n"She doesn\'t let you leave. She plants you. The sprouts are us. The flowers are us. The glass is the only thing that isn\'t. If you are reading this, break it.\n— Wren, Day 40"\n\nThere is a key drawn on the back, shaped like a pair of shears.';
+
+export const WREN_CELLAR = 'Something is tangled in the roots against the far wall. It has a name badge. It says WREN.';
+
+export const CRASH1 = 'Bloomhaven is not responding';
+export const AFTER_CRASH = [
+  'You wake up.',
+  'It is warm, and it smells of meat.',
+  'There is a flower. It has been waiting.',
+];
+export const ACT2_START = 'The colours are wrong. The music is slower. The hatch in the nursery floor is open, and something down there is beating.';
+
+export const BLIGHT = 'Rot! A plant is going bad. Click it before it spreads.';
+export const WEED = 'Something crawled out of the cellar and into the pots.';
+
+export const REPLANT_ASK = 'Replant the greenhouse? Everything grows back from nothing. You will forget. She won\'t. You keep your seeds.';
+
+export const ACT3_START = [
+  'The glass breaks.',
+  'There is no outside. There is only more garden: red, wet and enormous, under a sky made of petals.',
+  'The things out here used to be gardeners. They have flowers where their faces were.',
+  'You have shears. You have fire. You are not small any more.',
+];
+export const MOTHER3 = [
+  'Come back inside, sweetheart.', 'You\'re hurting them. They\'re your brothers and sisters.',
+  'I made you. I can make you again.', 'Every one of them was a gardener like you.',
+  'You will be so beautiful in the soil.', 'Look at you. So strong. I\'m so proud.',
+];
+export const BOSS = 'In the middle of the garden, a flower the size of a house opens. Inside, it has a face, and it is smiling at you.';
+export const ENDING = [
+  'She is quiet now.',
+  'The garden is burning. The sprouts are standing in the ashes, getting taller. They look like people again.',
+  'One of them is wearing a name badge. It says WREN. They wave at you.',
+  'You walk until there is grass that is only grass, and a sky that is only sky.',
+  'You only came here for a flower.',
+];
+
+export function awayText(act, secs, got) {
+  const t = fmtTime(secs), now = clock();
+  if (act <= 1) return `Welcome back! You were away for ${t}. The flowers made ${got} petals while you were gone. They missed you!`;
+  if (act === 2) return `You were gone for ${t}. It's ${now} now. Something watered the flowers while you were away: ${got} petals. The soil has fingerprints in it.`;
+  return `${t}. You left them for ${t}. It's ${now}. She noticed.`;
+}
+
+export function nightText(h) {
+  const t = clock();
+  if (h >= 0 && h < 5) return `It's ${t}. The lamp in the dome has dimmed. Everyone is watching you play.`;
+  return `It's getting late (${t}). The flowers are closing up.`;
+}

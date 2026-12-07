@@ -3,111 +3,88 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#000000" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>ASSEMBLY REQUIRED</title>
+  <meta name="theme-color" content="#fff8ec" />
+  <title>Bloomhaven</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
 </head>
-<body>
-  <div id="app"></div>
-  <div id="flashout"></div>
+<body class="act1 blind">
+  <canvas id="view"></canvas>
+  <div id="tint"></div>
+  <div id="vignette"></div>
+
+  <!-- before you can see -->
+  <div id="dark">
+    <div id="darklog"></div>
+    <button id="bigwater" class="big" hidden>Water the flower</button>
+    <div id="darkcount"></div>
+  </div>
 
   <div id="hud" hidden>
-    <div id="hide-mask" hidden></div>
-    <div id="goal"></div>
-    <div id="top">
-      <div id="day">DAY 1</div>
-      <div id="clock">10:00</div>
-      <div id="parts"></div>
-      <div id="notes"></div>
-    </div>
-    <div id="bars">
-      <label>HUNGER<div class="bar"><div id="hunger"></div></div></label>
-      <label>STAMINA<div class="bar"><div id="stamina"></div></div></label>
-      <label>FLASHLIGHT<div class="bar"><div id="battery"></div></div></label>
-    </div>
-    <div id="status">
-      <div id="carry"></div>
-      <div id="light"></div>
-      <div id="noise">SILENT</div>
-    </div>
     <div id="crosshair"></div>
-    <div id="hint"></div>
     <div id="prompt"></div>
-    <div id="progress" hidden><div></div></div>
-    <div id="pa"></div>
-    <div id="note" hidden>
-      <div class="paper">
-        <div id="note-count"></div>
-        <div id="note-text"></div>
+    <div id="hp" hidden><div></div></div>
+    <div id="hint"></div>
+  </div>
+
+  <div id="bar">
+    <div class="res" id="r-petals"><b id="petals">0</b> petals <small id="pps"></small></div>
+    <div class="res" id="r-sap" hidden><b id="sap">0</b> sap <small id="sps"></small></div>
+    <div class="res" id="r-seeds" hidden><b id="seeds">0</b> seeds</div>
+    <div class="res" id="r-ash" hidden><b id="ash">0</b> ash</div>
+    <div class="res" id="r-sprouts" hidden><b id="sproutn">0</b> sprouts</div>
+  </div>
+
+  <aside id="panel" hidden>
+    <nav id="tabs">
+      <button data-tab="grow" class="on">Grow</button>
+      <button data-tab="upgrades">Upgrades</button>
+      <button data-tab="heirlooms" hidden>Heirlooms</button>
+      <button data-tab="ash" hidden>Arsenal</button>
+      <button data-tab="journal">Journal</button>
+    </nav>
+    <div id="tab-grow" class="tab"></div>
+    <div id="tab-upgrades" class="tab" hidden></div>
+    <div id="tab-heirlooms" class="tab" hidden></div>
+    <div id="tab-ash" class="tab" hidden></div>
+    <div id="tab-journal" class="tab" hidden></div>
+    <div id="panelfoot">
+      <label class="toggle" id="compostctl" hidden><input type="checkbox" id="compostOn" checked /> Compost sprouts</label>
+      <button id="replant" class="wide" hidden>Replant</button>
+      <div class="foot-row">
+        <button id="settingsbtn" class="small">Settings</button>
+        <span id="savetxt"></span>
       </div>
     </div>
+  </aside>
+  <button id="paneltoggle" hidden>Shop</button>
+
+  <div id="log"></div>
+
+  <div id="paper" class="modal" hidden><div class="sheet"><div id="papertext"></div><button class="close">Put it down</button></div></div>
+  <div id="dial" class="modal" hidden><div class="sheet">
+    <p id="dialhint"></p>
+    <div class="digits"><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /></div>
+    <div class="buttons"><button id="dialtry">Try it</button><button class="close">Leave it</button></div>
+  </div></div>
+  <div id="confirm" class="modal" hidden><div class="sheet"><p id="confirmtext"></p><div class="buttons"><button id="confirmyes">Yes</button><button class="close">No</button></div></div></div>
+  <div id="settings" class="modal" hidden><div class="sheet">
+    <h3>Settings</h3>
+    <label>Look sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
+    <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
+    <label>Graphics <select id="quality"><option value="high">High</option><option value="low">Low</option></select></label>
+    <p class="small">Your garden saves itself.</p>
+    <div class="buttons"><button id="wipe" class="danger">Start over completely</button><button class="close">Back</button></div>
+  </div></div>
+
+  <div id="touch"><div class="stick"><div class="knob"></div></div>
+    <button data-btn="use" class="tb use">●</button>
   </div>
 
-  <div id="touch">
-    <div class="stick"><div class="knob"></div></div>
-    <div class="tbtns">
-      <button data-btn="run" class="tb run">RUN</button>
-      <button data-btn="crouch" class="tb">CROUCH</button>
-      <button data-btn="throw" class="tb">THROW</button>
-      <button data-btn="flash" class="tb">LIGHT</button>
-      <button data-btn="use" class="tb use">USE</button>
-    </div>
-    <button data-btn="pause" class="tb pausebtn" aria-label="Pause">II</button>
-  </div>
-
-  <div id="rotate"><p>Turn your device sideways<br /><span>The store is wider than it looks.</span></p></div>
-
-  <div id="title" class="screen">
-    <h1>ASSEMBLY<br /><span class="tape">REQUIRED</span></h1>
-    <p class="tag">You only came in for a lamp.</p>
-    <p class="hint">The store has no exit. You will have to build one.<br />
-      The door comes flat-packed in five parts, scattered across a store that never ends. Follow the arrows, keep eating,
-      hide when it closes, and never look away from the mannequins.</p>
-    <p class="controls kb-only">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight &middot; G or right click throw<br />
-      Gamepad: left stick move &middot; right stick look &middot; A use &middot; B crouch &middot; X throw &middot; Y light &middot; LT run<br />Headphones recommended.</p>
-    <p class="controls touch-only">Left thumb moves &middot; drag on the right to look &middot; buttons to use, hide, throw and crouch<br />Headphones recommended.</p>
-    <p class="go"><span class="kb-only">Click</span><span class="touch-only">Tap</span> to enter the store</p>
-    <button id="fs1" class="small">Full screen</button>
-    <p id="best"></p>
-  </div>
-
-  <div id="pause" class="screen" hidden>
-    <h2>PAUSED</h2>
-    <div class="settings">
-      <label>Look sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
-      <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
-      <label>Graphics <span><select id="quality">
-        <option value="auto">Auto</option><option value="high">High</option>
-        <option value="medium">Medium</option><option value="low">Low</option>
-      </select> <small id="quality-now"></small></span></label>
-    </div>
-    <p class="controls"><span class="kb-only">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight &middot; G throw<br /></span>
-      Running is loud. Light carries, and the lights that still work give you away. Clerks can't see behind them.<br />
-      Low furniture hides you when you crouch. Mannequins only move when nothing is looking at them.<br />
-      Floor arrows point to your next part. Assembling the exit is loud.</p>
-    <div class="buttons">
-      <button id="resume" class="go">Keep shopping</button>
-      <button id="fs2" class="go">Full screen</button>
-    </div>
-  </div>
-
-  <div id="death" class="screen" hidden>
-    <h2 id="death-text">THE STORE IS CLOSED</h2>
-    <p id="death-sub"></p>
-    <div class="buttons">
-      <button id="retry" class="go">Try this day again</button>
-      <button id="newgame" class="go">New game</button>
-    </div>
-    <p class="controls kb-only">R to retry</p>
-  </div>
-
-  <div id="win" class="screen" hidden>
-    <h2>YOU BUILT THE WAY OUT</h2>
-    <p class="tag">Thank you for shopping with us. Please come again.</p>
-    <p id="win-sub"></p>
-    <p class="go"><span class="kb-only">Click</span><span class="touch-only">Tap</span> to go back in</p>
-  </div>
+  <div id="crash" hidden></div>
+  <div id="flash"></div>
+  <div id="ending" hidden></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
