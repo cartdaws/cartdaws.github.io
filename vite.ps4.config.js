@@ -13,6 +13,7 @@ export default defineConfig({
       { find: /^three$/, replacement: here('./src/ps4/three-lite.js') },
     ],
   },
+  publicDir: false,
   build: {
     outDir: 'build-ps4',
     emptyOutDir: true,

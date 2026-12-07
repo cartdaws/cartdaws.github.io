@@ -67,6 +67,7 @@ css = fallbacks(css.replace(/\/\*[\s\S]*?\*\//g, ''));
 // signs and posters are painted in the game's font; with no font downloads, a plain one stands in
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 let html = indexHtml
+  .replace(/\s*<!--ps4-redirect-->[\s\S]*?<!--\/ps4-redirect-->/, '')
   .replace(/\s*<link rel="preconnect"[^>]*>/g, '')
   .replace(/\s*<link href="https:\/\/fonts\.googleapis[^>]*>/g, '')
   .replace(/\s*<script type="module"[^>]*><\/script>/, '');
@@ -87,8 +88,10 @@ html = html
   .replace('</head>', () => `<style>\n${css}\n</style>\n</head>`)
   .replace('</body>', () => `${early}\n<script>\n${safe(code)}\n</script>\n</body>`)
   .replace('<title>Bright Side Clinic</title>', '<title>Bright Side Clinic</title>\n  <meta name="format-detection" content="telephone=no" />');
-fs.writeFileSync(path.join(root, 'ps4.html'), html);
-log('wrote ps4.html,', kb(html));
+if (html.includes('ps4.html')) throw new Error('the console edition would send itself to itself');
+// in public/, so the site build publishes it at /ps4.html
+fs.writeFileSync(path.join(root, 'public', 'ps4.html'), html);
+log('wrote public/ps4.html,', kb(html));
 
 // ------------------------------------------------ CSS fallbacks
 function fallbacks(src) {
