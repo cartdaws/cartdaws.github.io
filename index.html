@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#2a1e1a" />
-  <title>Mossbottom</title>
+  <meta name="theme-color" content="#f6c4cc" />
+  <title>Bright Side Clinic</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -21,50 +21,38 @@
     <div id="clicktolook" hidden>Click to look around</div>
   </div>
 
-  <!-- upstairs -->
   <div id="bar">
-    <div class="res"><b id="glimmer">0</b> glimmer <small id="gps"></small></div>
-    <div class="res amber" id="r-amber" hidden><b id="amber">0</b> amber</div>
-    <div class="res dream" id="r-dreams" hidden><b id="dreams">0</b> dreams</div>
+    <div class="res sp"><b id="sp">0</b> sparkle</div>
+    <div class="res joy" id="r-joy" hidden><b id="joy">0</b> joy</div>
+    <div class="res soul" id="r-soul" hidden><b id="soul">0</b> souls</div>
+    <div class="res fi" id="r-fi" hidden><b id="fi">0</b> findings</div>
   </div>
-
-  <!-- downstairs -->
-  <div id="trip" hidden>
-    <div class="row"><span id="floor">Floor 1</span><span id="flares"></span></div>
-    <div class="meter oil"><div id="oilbar"></div><span id="oiltxt"></span></div>
-    <div class="meter hp" id="hpwrap" hidden><div id="hpbar"></div></div>
-    <div class="row"><span><b id="tg">0</b> glimmer</span><span id="ta-wrap" hidden><b id="ta">0</b> amber</span></div>
+  <div id="side">
+    <div id="carry" hidden></div>
+    <div id="follow" hidden></div>
+    <div id="mood" hidden><div class="meter"><div id="moodbar"></div></div><span id="moodtxt"></span></div>
   </div>
-  <canvas id="minimap" width="170" height="170" hidden></canvas>
-  <div id="compass" hidden><div></div></div>
 
   <div id="log"></div>
 
-  <!-- the board -->
   <div id="board" hidden>
     <div id="boardtop">
-      <div class="title">Nan's board</div>
-      <div class="wallet"><span><b id="bg">0</b> glimmer</span><span id="ba-w"><b id="ba">0</b> amber</span><span id="bd-w"><b id="bd">0</b> dreams</span></div>
+      <div class="title">Clinic plan</div>
+      <div class="wallet"><span><b id="bw-sp">0</b> sparkle</span><span id="bw-joyw"><b id="bw-joy" class="joy">0</b> joy</span><span id="bw-soulw"><b id="bw-soul" class="soul">0</b> souls</span><span id="bw-fiw"><b id="bw-fi" class="fi">0</b> findings</span></div>
       <button id="boardclose">Back (Esc)</button>
     </div>
     <div id="treewrap"><div id="tree"><svg id="lines"></svg></div></div>
     <div id="tip" hidden></div>
-    <div id="boardfoot">Click to pin it up. Shift-click for up to ten. Drag to look around the board.</div>
+    <div id="boardfoot">Click a card to buy it. Shift-click for up to ten. Drag to look around the plan.</div>
   </div>
 
-  <div id="paper" class="modal" hidden><div class="sheet"><div id="papertext"></div><button class="close">Put it down</button></div></div>
-  <div id="dial" class="modal" hidden><div class="sheet">
-    <p id="dialhint"></p>
-    <div class="digits"><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /><input maxlength="1" inputmode="numeric" /></div>
-    <div class="buttons"><button id="dialtry">Try it</button><button class="close">Leave it</button></div>
-  </div></div>
   <div id="confirm" class="modal" hidden><div class="sheet"><p id="confirmtext"></p><div class="buttons"><button id="confirmyes">Yes</button><button class="close">No</button></div></div></div>
   <div id="settings" class="modal" hidden><div class="sheet">
     <h3>Settings</h3>
     <label>Look sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
     <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
     <label>Graphics <select id="quality"><option value="high">High</option><option value="low">Low</option></select></label>
-    <p class="small">The game saves itself. <span id="savetxt"></span></p>
+    <p class="small">WASD to walk, Shift to hurry, E to use, Tab for the clinic plan. The game saves itself, and the clinic keeps running while you're away. <span id="savetxt"></span></p>
     <div class="buttons"><button id="wipe" class="danger">Start over completely</button><button class="close">Back</button></div>
   </div></div>
   <button id="settingsbtn" title="Settings">⚙</button>
@@ -75,7 +63,6 @@
     <button data-btn="use" class="tb use">●</button>
   </div>
 
-  <div id="crash" hidden></div>
   <div id="flash"></div>
   <div id="ending" hidden></div>
 

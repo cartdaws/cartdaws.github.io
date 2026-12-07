@@ -1,21 +1,20 @@
-// Mossbottom: the cottage, the trips downstairs, the board, and the story.
+// Bright Side Clinic: the clinic, the town, the plan on the wall.
 import './style.css';
+import * as THREE from 'three';
 import * as E from './econ.js';
-import { NODES, NODE, LAST_FLOOR } from './data.js';
+import { NODES, NODE, ITEMS, CUR, TOWNS, pick } from './data.js';
 import * as S from './story.js';
-import { fmt, clock } from './num.js';
+import { fmt, fmtTime, clock } from './num.js';
 import { Input } from './input.js';
-import { World } from './world.js';
+import { World, itemModel, posterTex, canvasTex, TIER, basic } from './world.js';
+import { Person, Threat, makePale, makeDead, NAMES } from './people.js';
 import { Audio } from './audio.js';
-import { Hush } from './enemies.js';
-import { genFloor, toCell, toWorld } from './dungeon.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- saving
-const KEY = 'mossbottom-save', PREFS = 'mossbottom-prefs';
+const KEY = 'brightside-save', PREFS = 'brightside-prefs';
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -23,7 +22,12 @@ const store = {
 };
 function load() {
   const base = E.newState();
-  try { const d = JSON.parse(store.get(KEY)); if (!d) return base; return { ...base, ...d, up: d.up || {}, flags: d.flags || {}, notes: d.notes || {}, seen: d.seen || {} }; } catch { return base; }
+  try {
+    const d = JSON.parse(store.get(KEY)); if (!d) return base;
+    const s = { ...base, ...d, up: d.up || {}, flags: d.flags || {}, seen: d.seen || {} };
+    s.machines = base.machines.map((m, i) => ({ ...m, ...(d.machines?.[i] || {}) }));
+    return s;
+  } catch { return base; }
 }
 let s = load();
 const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
@@ -32,9 +36,7 @@ let saveBlocked = false;
 function save() {
   if (saveBlocked) return;
   s.lastSeen = Date.now();
-  // leaving mid-trip counts as the lantern going out
-  if (trip && !trip.over) s.flags.pending = { g: trip.glimmer * keepFrac('blackout'), a: trip.amber * keepFrac('blackout') };
-  else delete s.flags.pending;
+  s.carryBody = carryBody ? { id: carryBody.id, name: carryBody.name, seed: carryBody.seed } : null;
   const ok = store.set(KEY, JSON.stringify(s));
   $('savetxt').textContent = ok ? `Last saved ${clock()}.` : 'This browser won\'t let it save.';
 }
@@ -46,14 +48,25 @@ function log(text, cls = '', ttl = 9) {
   while (el.children.length > 5) el.firstChild.remove();
   setTimeout(() => p.classList.add('fade'), ttl * 1000); setTimeout(() => p.remove(), ttl * 1000 + 1600);
 }
+let lastSay = '';
+const say = (t, who) => { if (t === lastSay) return; lastSay = t; log(S.fill(t, { name: who, town: TOWNS[Math.min(s.town, 3)] }), 'say', 8); };
 let hintT = 0;
 function hint(text, sec = 3) { const h = $('hint'); h.textContent = text; h.classList.add('show'); hintT = sec; }
-function flash(op = 1, ms = 600) { const f = $('flash'); f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = `opacity ${ms}ms`; f.style.opacity = 0; })); }
-const modalOpen = () => [...document.querySelectorAll('.modal')].some((m) => !m.hidden) || !$('board').hidden || !$('ending').hidden;
+function flash(color = '#fff', op = 1, ms = 600) { const f = $('flash'); f.style.background = color; f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = `opacity ${ms}ms`; f.style.opacity = 0; })); }
+const modalOpen = () => [...document.querySelectorAll('.modal')].some((m) => !m.hidden) || !$('board').hidden || !$('ending').hidden || busy;
 function openModal(id) { $(id).hidden = false; input.releaseLock(); }
 for (const m of document.querySelectorAll('.modal')) for (const c of m.querySelectorAll('.close')) c.addEventListener('click', () => { m.hidden = true; audio.page(); });
-function paper(text, scrawl = false) { $('papertext').textContent = S.fill(text); $('paper').querySelector('.sheet').classList.toggle('scrawl', scrawl); openModal('paper'); audio.page(); }
 function confirmBox(text, yes) { $('confirmtext').textContent = text; $('confirmyes').onclick = () => { $('confirm').hidden = true; yes(); }; openModal('confirm'); }
+let busy = false, darkTimers = [];
+function darkLines(lines, then, gap = 2300) {
+  const d = $('dark'), dl = $('darklog'); d.classList.remove('gone'); dl.innerHTML = '';
+  for (const b of d.querySelectorAll('.big')) b.remove();
+  const ctx = { town: TOWNS[Math.min(s.town, 3)] };
+  darkTimers.forEach(clearTimeout);
+  darkTimers = lines.map((t, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(t, ctx); dl.appendChild(p); }, 500 + i * gap));
+  darkTimers.push(setTimeout(then, 500 + lines.length * gap));
+}
+function darkButton(text, fn) { const b = document.createElement('button'); b.className = 'big'; b.textContent = text; b.onclick = () => { b.remove(); $('dark').classList.add('gone'); fn(); }; $('dark').appendChild(b); }
 
 // ---------------------------------------------------------------- the world
 const audio = new Audio(); audio.setVolume(prefs.vol);
@@ -61,171 +74,141 @@ const input = new Input($('view'), $('touch'));
 input.ignore += ', #board, #settingsbtn, #log';
 let world = null;
 try { world = new World($('view'), prefs.quality); } catch (e) { console.error(e); }
-const hush = world ? new Hush(world, audio) : null;
-// a test view: add ?dev to the address for full light and a lantern that never runs dry
-const DEV = { infinite: /[?&]dev\b/.test(location.search) };
-if (world) world.bright = DEV.infinite;
+const DEV = /[?&]dev\b/.test(location.search);
 addEventListener('resize', () => world?.resize());
 const isNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
 let night = isNight();
 
-// ---------------------------------------------------------------- Nan's letters
-function letter(key) { const L = (s.flags.letters ||= []); if (!L.includes(key)) { L.push(key); s.flags.unread = true; if (performance.now() - (letter.t || -1e9) > 5000) { letter.t = performance.now(); log('There\'s a new letter on the table.', 'nan', 7); } } }
-function currentLetter() {
-  if (s.act >= 3) return { text: S.NAN3[Math.min((s.flags.letters3 || 0), S.NAN3.length - 1)], scrawl: true };
-  if (s.act === 2) return { text: S.NAN2[Math.min(s.flags.nan2 || 0, S.NAN2.length - 1)], scrawl: true };
-  const L = s.flags.letters || ['hello'];
-  return { text: S.NAN[L[L.length - 1]], scrawl: false };
-}
-function storyChecks() {
-  if (s.act !== 1) return;
-  if (s.trips >= 1) letter('first');
-  if (s.flags.metHush) letter('hush');
-  if (E.lvl(s, 'sprites') > 0) letter('sprites');
-  if (s.best >= 5) letter('deep');
-  if (s.sleeps >= 1) letter('sleep');
-  if (s.best >= 8) letter('eight');
-  if (s.flags.trunk) letter('trunk');
+let people = [], threat = null, carryBody = null;
+const byId = new Map();
+function addPerson(o) { const p = new Person(world, o); people.push(p); byId.set(p.id, p); return p; }
+function dropPerson(p) { p.remove(); byId.delete(p.id); people = people.filter((q) => q !== p); if (p.seat) { p.seat.taken = null; p.seat = null; } }
+const who = (p) => ({ id: p.id, name: p.name, seed: p.seed });
+
+function buildWorld() {
+  world.build(Math.min(s.town, 3));
+  people = []; byId.clear();
+  threat = new Threat(world);
+  if (s.carryBody) { carryBody = addPerson({ ...s.carryBody, x: 0, z: -10 }); makeDead(carryBody.parts); carryBody.dead = true; carryBody.state = 'carried'; carryBody.g.visible = false; }
+  else carryBody = null;
+  posterAct = 0; decaySig = '';
+  world.setNight(night, s.act);
+  world.bright = DEV;
 }
 
-// ---------------------------------------------------------------- trips downstairs
-let trip = null;
-function keepFrac(why) {
-  const k = Math.min(1, E.stat(s, 'keep'));
-  if (why === 'rope') return 1;
-  if (why === 'caught') return s.act === 1 ? k * 0.5 : k;
-  return k;
+// fields the people walk along
+let pField = null, pCell = '', pFieldT = 0;
+const ctx = {
+  playerField() { return pField; },
+  exitField() { return world.field('exit', world.exit); },
+  clearTo(x0, z0, x1, z1) { const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / 0.3); for (let k = 1; k < n; k++) if (!world.free(x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n)) return false; return true; },
+  flee: 1, locks: 0, hunt: 1,
+};
+const goTo = (p, name, goal, arrive) => { p.state = 'goto'; p.goal = { f: world.field(name, [goal]), arrive }; };
+
+// ---------------------------------------------------------------- chairs and what's in them
+const mach = (i) => world.machines[i];
+const personIn = (m) => (m.cur && m.cur.who) || m.hop.find((h) => h.who) || m.body;
+const itemsWaiting = (m) => m.hop.filter((h) => !h.who).length;
+const heading = (i) => people.some((p) => p.machine === i && p.state === 'goto');
+function seatPerson(p, i) {
+  const m = s.machines[i], w = mach(i);
+  if (m.cur && !m.cur.who) { m.hop.unshift({ k: m.cur.k }); m.cur = null; }
+  m.hop.unshift({ k: s.act >= 3 ? 'deep' : 'person', who: who(p) });
+  if (p.seat) { p.seat.taken = null; p.seat = null; }
+  p.state = 'seated'; p.machine = i; p.sitY = 0.66;
+  p.sitAt(w.x - w.f * 0.1, w.z, w.f * Math.PI / 2, 0.66, E.lvl(s, 'straps') || s.act >= 3 ? 'strap' : 'sit');
+  audio.amber();
 }
-function startTrip(floor) {
-  if (!world) return;
-  audio.init();
-  const final = floor >= LAST_FLOOR;
-  trip = {
-    floor, oilMax: E.stat(s, 'oil') * (final ? 3 : 1), glimmer: 0, amber: 0, flares: E.stat(s, 'flares'),
-    flareT: 0, hp: E.stat(s, 'hp'), hpMax: E.stat(s, 'hp'), combo: 0, comboT: 0, dark: 0, atk: 0, alt: 0, over: false, visited: new Set(), hurtT: 0,
-  };
-  trip.oil = trip.oilMax;
-  body.classList.add('trip');
-  audio.setMode('floor');
-  world.setGear({ axe: s.act >= 2 && E.stat(s, 'hatchet') > 0 });
-  enterFloor(floor);
-}
-function enterFloor(floor) {
-  trip.floor = floor;
-  const boss = floor >= LAST_FLOOR;
-  const L = genFloor(floor, (Date.now() ^ (floor * 7919)) >>> 0, {
-    pickups: E.pickupsOn(s, floor), amber: floor >= 10 ? 6 : 0, braziers: !boss && floor % 5 === 0 ? 3 : 0,
-    note: S.NOTES[floor] && !s.notes[floor], arena: s.act >= 3, boss,
-  });
-  trip.L = L; trip.visited = new Set();
-  world.buildFloor(L, s.act);
-  hush.reset(L, floor, s.act, night);
-  if (boss) { hush.startBoss(); log(S.BOSS, 'bad', 16); audio.roar(); }
-  if (floor > s.best) s.best = floor;
-  if (floor > s.cycleBest) s.cycleBest = floor;
-  hint(`Floor ${floor}`, 1.8);
-  if (floor >= 3 && s.act === 1 && !s.flags.metHush) { s.flags.metHush = true; setTimeout(() => trip && hint('Something is moving out there. Stay in the light.', 4), 9000); }
-  if (L.braziers.length) setTimeout(() => trip && hint('The way down is shut. Light the three braziers.', 4), 2000);
-  // the story moves on at certain depths
-  if (s.act === 1 && floor >= 10) { endTrip('rope', true); crash1(); return; }
-  if (s.act === 2 && floor >= 20) { endTrip('rope', true); crash2(); return; }
-  drawMap(true);
-}
-function descend() {
-  if (!trip.L.stairs) return;
-  if (world.braziers.some((b) => !b.lit)) { hint('It won\'t open. The braziers aren\'t lit.'); audio.no(); return; }
-  if (trip.floor + 1 >= LAST_FLOOR && !E.lvl(s, 'end')) { hint('Something is holding the way shut from below.'); audio.no(); return; }
-  audio.step2();
-  enterFloor(trip.floor + 1);
-}
-function endTrip(why, quiet = false) {
-  if (!trip || trip.over) return;
-  trip.over = true;
-  const k = keepFrac(why);
-  const g = trip.glimmer * k, a = Math.floor(trip.amber * k);
-  E.gain(s, g); s.amber += a; s.trips++;
-  if (why === 'caught') s.deaths++;
-  hush.clear(); audio.burn(false);
-  world.goHub(); body.classList.remove('trip'); audio.setMode('hub');
-  trip = null;
-  if (!quiet) {
-    const lost = k < 1 ? ` (you dropped ${Math.round((1 - k) * 100)}% on the way)` : '';
-    log(`Back home with ${fmt(g)} glimmer${a ? ` and ${fmt(a)} amber` : ''}${lost}.`, 'good', 8);
+// make sure everyone who should be in a chair is sitting in it (after loading, or time away)
+function syncChairs() {
+  for (let i = 0; i < E.MAX_CHAIRS; i++) {
+    const m = s.machines[i], w = mach(i);
+    const wh = personIn(m); if (!wh) continue;
+    const id = wh.who ? wh.who.id : wh.id;
+    if (byId.has(id)) continue;
+    const info = wh.who || wh;
+    const p = addPerson({ id: info.id || 'b' + i + Date.now(), name: info.name, seed: info.seed, x: w.x, z: w.z });
+    p.machine = i; p.sitY = 0.66;
+    if (m.body) { makeDead(p.parts); p.dead = true; p.state = 'body'; m.body = { ...info, id: p.id }; } else p.state = 'seated';
+    p.sitAt(w.x - w.f * 0.1, w.z, w.f * Math.PI / 2, 0.66, 'strap');
   }
-  storyChecks(); save();
 }
-
-async function caught() {
-  if (!trip || trip.over) return;
-  trip.over = true;
-  input.releaseLock();
-  if (s.act === 1) {
-    blackout(); crashEl.innerHTML = HUSH_FACE; audio.scream();
-    await wait(500);
-    blackout();
-    await wait(1200);
-    crashEl.hidden = true;
-    trip.over = false; endTrip('caught', true);
-    log(S.CAUGHT[Math.floor(Math.random() * S.CAUGHT.length)], 'bad', 9);
-    log(`You kept ${Math.round(keepFrac('caught') * 100)}% of what you found.`, 'bad', 9);
-  } else {
-    flash(0.8, 1200); audio.hurt();
-    trip.over = false; endTrip('caught', true);
-    log('They dragged you to the rope and pushed you up it. They want you to come back.', 'bad', 9);
+function tierColor(t) { return t.soul > 0 ? TIER.soul : t.joy > 0 ? TIER.joy : TIER.sp; }
+function drawChairs(dt) {
+  const n = E.chairs(s), cap = E.stat(s, 'tank');
+  for (let i = 0; i < E.MAX_CHAIRS; i++) {
+    const m = s.machines[i], w = mach(i), on = i < n;
+    w.liquid.scale.y = Math.max(0.001, Math.min(1, m.tank.n / cap)); w.liquid.position.y = 0.19 + w.liquid.scale.y * 0.5;
+    w.liquid.material.color.set(tierColor(m.tank));
+    const working = on && m.cur && m.tank.n < cap;
+    w.lamp.material.color.set(!on ? 0x333333 : m.body ? 0x8a0010 : m.tank.n >= cap ? 0xffc040 : working ? 0x60e070 : 0x9aa0a0);
+    w.dial.rotation.z += working ? dt * 3 : 0;
+    w.bulbs.forEach((b, k) => b.material.color.set(working && Math.floor(world.time * 6 + k) % 5 === 0 ? (m.cur.who ? 0xff8ab0 : 0xffe080) : 0x777777));
+    w.dome.position.y = 1.95 - (m.cur?.who || m.body ? 0.12 : 0);
+    w.straps.visible = s.act >= 2 && (E.lvl(s, 'straps') > 0 || s.act >= 3);
+    // the thing being worked on sits on the seat
+    const key = on && m.cur && !m.cur.who ? m.cur.k : '';
+    if (w.shown !== key) {
+      while (w.seatSpot.children.length) w.seatSpot.remove(w.seatSpot.children[0]);
+      if (key) { const it = itemModel(key); it.scale.setScalar(1.7); w.seatSpot.add(it); }
+      w.shown = key;
+    }
+    if (key && w.seatSpot.children[0]) { const it = w.seatSpot.children[0], f = m.cur.t / m.cur.dur; it.rotation.y += dt * (1 + f * 4); it.scale.setScalar(1.7 * (1 - f * 0.35)); it.position.x = Math.sin(world.time * 40) * 0.004 * f; }
   }
 }
 
-// ---------------------------------------------------------------- the minimap and compass
-const mm = $('minimap'), mctx = mm.getContext('2d');
-function drawMap(force = false) {
-  if (!trip || !E.stat(s, 'map')) { mm.hidden = true; return; }
-  mm.hidden = false;
-  const L = trip.L, p = world.player, [ci, cj] = toCell(L, p.x, p.z);
-  let added = false;
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const k = (ci + a) * 100 + cj + b; if (!trip.visited.has(k)) { trip.visited.add(k); added = true; } }
-  if (!added && !force && Math.random() > 0.2) return;
-  const c = 170 / L.size;
-  mctx.clearRect(0, 0, 170, 170);
-  for (const k of trip.visited) { const i = Math.floor(k / 100), j = k % 100; if (i < 0 || j < 0 || i >= L.size || j >= L.size || L.g[i][j]) continue; mctx.fillStyle = s.act === 1 ? '#6a8a7a' : '#7a3a40'; mctx.fillRect(i * c, j * c, c + 0.5, c + 0.5); }
-  const mark = (i, j, col, r = 3) => { if (!trip.visited.has(i * 100 + j)) return; mctx.fillStyle = col; mctx.beginPath(); mctx.arc((i + 0.5) * c, (j + 0.5) * c, r, 0, 7); mctx.fill(); };
-  mark(...L.start, '#fff0c0', 4);
-  if (L.stairs) mark(...L.stairs, '#9fe0c0', 4);
-  mctx.fillStyle = '#ffd76a'; mctx.beginPath(); mctx.arc((p.x / 3 + L.size / 2) * c, (p.z / 3 + L.size / 2) * c, 3, 0, 7); mctx.fill();
+// ---------------------------------------------------------------- things to pick up
+const spawnT = { flower: 0, toy: 0, shroom: 0, musicbox: 0 };
+const CAPS = { flower: 16, toy: 7, shroom: 7, musicbox: 1.2 };
+const RATE = { flower: 3, toy: 7, shroom: 9, musicbox: 70 };
+function spawnItems(dt) {
+  const sp = E.stat(s, 'spawn'), rs = E.stat(s, 'respawn');
+  for (const k of Object.keys(spawnT)) {
+    const have = world.items.filter((it) => it.kind === k).length;
+    if (have >= Math.floor(CAPS[k] * sp)) continue;
+    if ((spawnT[k] += dt * rs) >= RATE[k]) { spawnT[k] = 0; world.spawnItem(k); }
+  }
+}
+const bag = () => E.stat(s, 'bag');
+function carryText() {
+  if (carryBody) return `Carrying ${carryBody.name}`;
+  if (!s.carry.length) return '';
+  const c = {}; for (const k of s.carry) c[k] = (c[k] || 0) + 1;
+  return `${s.carry.length}/${bag()} · ` + Object.entries(c).map(([k, v]) => `${ITEMS[k].name}${v > 1 ? ' ×' + v : ''}`).join(', ');
 }
 
 // ---------------------------------------------------------------- the board
 const treeEl = $('tree'), svg = $('lines'), tip = $('tip');
-const UNIT_X = 128, UNIT_Y = 112;
-let pan = { x: 0, y: 0 }, boardSig = '';
-const curLabel = { glimmer: 'glimmer', amber: 'amber', dreams: 'dreams' };
-function nodePos(n) { return [(n.x + 7) * UNIT_X, (n.y + 5.8) * UNIT_Y]; }
-let panned = false;
+const UNIT_X = 124, UNIT_Y = 104;
+let pan = { x: 0, y: 0 }, boardSig = '', panned = false;
+function nodePos(n) { return [(n.x + 7) * UNIT_X, (-n.y + 0.8) * UNIT_Y]; }
 function openBoard() {
   input.releaseLock(); $('board').hidden = false; audio.page();
-  if (!panned) { panned = true; const r = $('treewrap').getBoundingClientRect(); pan = { x: r.width / 2 - 7 * UNIT_X, y: Math.min(40, r.height - 6.7 * UNIT_Y) }; }
+  if (!panned) { panned = true; const r = $('treewrap').getBoundingClientRect(); pan = { x: r.width / 2 - 7 * UNIT_X, y: 30 }; }
   boardSig = ''; renderBoard();
 }
 function closeBoard() { $('board').hidden = true; tip.hidden = true; save(); }
 function renderBoard() {
   if ($('board').hidden) return;
-  $('bg').textContent = fmt(s.glimmer); $('ba').textContent = fmt(s.amber); $('bd').textContent = fmt(s.dreams);
-  $('ba-w').hidden = s.act < 2 && !s.amber; $('bd-w').hidden = !s.sleeps && !s.dreams;
+  $('bw-sp').textContent = fmt(s.sparkle); $('bw-joy').textContent = fmt(s.joy); $('bw-soul').textContent = fmt(s.soul); $('bw-fi').textContent = fmt(s.findings);
+  $('bw-joyw').hidden = s.act < 2; $('bw-soulw').hidden = s.act < 3; $('bw-fiw').hidden = !s.moves && !s.findings;
   const vis = NODES.filter((n) => E.nodeVisible(s, n) && (n.req.length === 0 || n.req.some((r) => E.lvl(s, r) > 0)));
-  const sig = vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('');
+  const sig = s.act + vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('');
   treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`;
   if (sig === boardSig) return;
   boardSig = sig;
   let lines = '';
-  for (const n of vis) for (const r of n.req) { const m = NODE[r]; if (!vis.includes(m)) continue; const [x1, y1] = nodePos(n), [x2, y2] = nodePos(m); lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${E.lvl(s, r) ? '#e04a5a' : 'rgba(0,0,0,.3)'}" stroke-width="2" stroke-dasharray="${E.lvl(s, n.id) ? '' : '4 4'}"/>`; }
+  for (const n of vis) for (const r of n.req) { const m = NODE[r]; if (!vis.includes(m)) continue; const [x1, y1] = nodePos(n), [x2, y2] = nodePos(m); lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${E.lvl(s, r) ? '#e0607a' : 'rgba(0,0,0,.25)'}" stroke-width="2.5" stroke-dasharray="${E.lvl(s, n.id) ? '' : '5 5'}"/>`; }
   svg.innerHTML = lines;
   for (const el of [...treeEl.querySelectorAll('.nd')]) el.remove();
   for (const n of vis) {
     const el = document.createElement('div');
     const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n);
-    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ''}`;
+    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ''}${n.keep && n.cur !== 'findings' ? ' gate' : ''}`;
     el.dataset.id = n.id;
     const [x, y] = nodePos(n); el.style.left = x + 'px'; el.style.top = y + 'px';
-    el.innerHTML = `<div class="nm">${unlocked ? n.name : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'pinned' : ''}</div><div class="cs">${max ? 'done' : unlocked ? `${fmt(cost)} ${curLabel[n.cur]}` : ''}</div>`;
+    el.innerHTML = `<div class="nm">${unlocked ? pick(n.name, s.act) : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'done' : ''}</div><div class="cs">${max ? '✓' : unlocked ? `${fmt(cost)} ${CUR[n.cur]}` : ''}</div>`;
     treeEl.appendChild(el);
   }
 }
@@ -239,8 +222,8 @@ treeEl.addEventListener('click', (e) => {
 function showTip(id, e) {
   const n = NODE[id]; if (!n) return;
   const unlocked = E.nodeUnlocked(s, n);
-  tip.innerHTML = unlocked ? `<b>${n.name}</b><br>${n.desc}${n.max > 1 ? `<br><small>Pinned ${E.lvl(s, id)} of ${n.max}</small>` : ''}` : '<b>???</b><br>Pin up what it hangs from first.';
-  tip.hidden = false; tip.style.left = Math.min(innerWidth - 270, e.clientX + 14) + 'px'; tip.style.top = Math.min(innerHeight - 100, e.clientY + 14) + 'px';
+  tip.innerHTML = unlocked ? `<b>${pick(n.name, s.act)}</b><br>${pick(n.desc, s.act)}${n.max > 1 ? `<br><small>${E.lvl(s, id)} of ${n.max}</small>` : ''}${n.keep ? '<br><small>Kept when the clinic moves.</small>' : ''}` : '<b>???</b><br>Buy what it hangs from first.';
+  tip.hidden = false; tip.style.left = Math.min(innerWidth - 270, e.clientX + 14) + 'px'; tip.style.top = Math.min(innerHeight - 110, e.clientY + 14) + 'px';
 }
 treeEl.addEventListener('mousemove', (e) => { const el = e.target.closest('.nd'); if (el) showTip(el.dataset.id, e); else tip.hidden = true; });
 treeEl.addEventListener('mouseleave', () => { tip.hidden = true; });
@@ -249,289 +232,432 @@ $('treewrap').addEventListener('pointerdown', (e) => { drag = { x: e.clientX - p
 addEventListener('pointermove', (e) => { if (!drag) return; const nx = e.clientX - drag.x, ny = e.clientY - drag.y; dragMoved += Math.abs(nx - pan.x) + Math.abs(ny - pan.y); pan = { x: nx, y: ny }; treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`; });
 addEventListener('pointerup', () => { drag = null; });
 $('boardclose').addEventListener('click', closeBoard);
+
 function applyBuy(id) {
-  if (id === 'sprites' && E.lvl(s, 'sprites') === 1) log('A moss sprite moved into the jar on the shelf. It waved.', 'good', 8);
-  if (id === 'end') log('The hatch is breathing. Go down to her when you\'re ready.', 'bad', 10);
-  if (id === 'map' || id === 'compass') hint('You\'ll have it next time you go down.', 2.5);
-  storyChecks();
+  const l = E.lvl(s, id);
+  if (id === 'machine') log('A new chair is ready in the back room.', 'good', 6);
+  if (id === 'self' && l === 1) log('The test chair is set up in the back room. Just a little tingle.', 'good', 8);
+  if (id === 'chute' && l === 1) log('The drop chute is in reception, by the door to the back.', 'good', 7);
+  if (id === 'pipes' && l === 1) log('Copper pipes now run from every chair to the big jar in reception.', 'good', 7);
+  if (id === 'box' && l === 1) log('There\'s a donation box outside the front door now.', 'good', 7);
+  if (id === 'furnace') log('The old boiler in the back room is lit.', 'bad', 7);
+  if (id === 'invite') log('You can invite people you meet in town now. Look at them and press E.', 'good', 8);
+  if (id === 'study') { closeBoard(); actChange(2); }
+  if (id === 'deep') { closeBoard(); actChange(3); }
+  if (id === 'final') { closeBoard(); s.flags.final = 1; darkLines(S.FINAL_INTRO, () => darkButton('Go to the back room', () => { busy = false; input.enabled = true; save(); }), 2600); busy = true; }
+  showBought();
+  save();
+}
+function showBought() {
+  if (!world) return;
+  world.testChair.visible = E.stat(s, 'self') > 0;
+  world.chute.visible = E.stat(s, 'chute') > 0;
+  world.reservoir.visible = E.stat(s, 'pipes') > 0;
+  world.furnace.visible = s.act >= 3;
+  world.donation.visible = E.stat(s, 'box') > 0;
+  world.van.visible = E.canMove(s);
+}
+function actChange(a) {
+  busy = true; input.releaseLock();
+  s.act = a; save();
+  darkLines(a === 2 ? S.ACT2 : S.ACT3, () => darkButton(a === 2 ? 'Open the doors' : 'Keep going', () => { busy = false; input.enabled = true; applyAct(); save(); }));
+}
+function applyAct() {
+  body.classList.toggle('act1', s.act === 1); body.classList.toggle('act2', s.act === 2); body.classList.toggle('act3', s.act >= 3);
+  audio.act = s.act; audio.setMode(s.act >= 3 ? 'floor' : 'hub');
+  world?.setNight(night, s.act);
+  showBought();
 }
 
-// ---------------------------------------------------------------- the trunk
-const digits = [...document.querySelectorAll('.digits input')];
-digits.forEach((d, i) => d.addEventListener('input', () => { d.value = d.value.replace(/\D/g, '').slice(-1); if (d.value && digits[i + 1]) digits[i + 1].focus(); }));
-$('dialtry').addEventListener('click', () => {
-  if (digits.map((d) => d.value).join('') === S.CODE) {
-    $('dial').hidden = true; s.flags.trunk = true; audio.roar(); storyChecks(); save();
-    setTimeout(() => paper(S.TRUNK_OPEN), 300);
-  } else { audio.no(); $('dialhint').textContent = 'Click. It doesn\'t open.'; digits.forEach((d) => (d.value = '')); digits[0].focus(); }
-});
+// ---------------------------------------------------------------- the world getting worse
+let posterAct = 0, decaySig = '';
+function flyerTex(name) {
+  return canvasTex(128, 176, (c, w) => {
+    c.fillStyle = '#f4f0e6'; c.fillRect(0, 0, w, 176); c.fillStyle = '#222'; c.textAlign = 'center';
+    c.font = 'bold 22px sans-serif'; c.fillText('MISSING', w / 2, 26);
+    c.fillStyle = '#ccc'; c.fillRect(24, 36, 80, 90); c.fillStyle = '#888'; c.beginPath(); c.arc(64, 70, 18, 0, 7); c.fill(); c.fillRect(40, 92, 48, 34);
+    c.fillStyle = '#222'; c.font = 'bold 18px sans-serif'; c.fillText(name, w / 2, 148); c.font = '11px sans-serif'; c.fillText('Please call if seen', w / 2, 166);
+  });
+}
+function decay() {
+  if (!world) return;
+  if (posterAct !== s.act) {
+    posterAct = s.act;
+    world.posters.forEach((p, k) => { const [lines, face] = S.POSTERS[s.act - 1][k % 5]; p.material.map?.dispose(); p.material.map = posterTex(lines, face, s.act >= 3 ? '#e8dcd0' : '#fff6e8', s.act >= 3 ? '#8a1020' : '#e0607a'); p.material.needsUpdate = true; });
+    for (const pl of world.plants) pl.children.forEach((c, k) => { if (k) c.material = c.material.clone(), c.material.color.set(s.act >= 3 ? 0x6a5a3a : s.act === 2 ? 0x7a9a5a : 0x6aa86a); });
+    world.wallMats.lowM.color.set(s.act >= 3 ? 0x9aa898 : s.act === 2 ? 0xb0d0c4 : 0xbfe6d6);
+    world.wallMats.wallM.color.set(s.act >= 3 ? 0xd8ccc0 : s.act === 2 ? 0xf2e6da : 0xfff2e4);
+    world.wallMats.wallT.color.set(s.act >= 3 ? 0xc8ccc4 : s.act === 2 ? 0xdceae6 : 0xeaf6f2);
+  }
+  const gone = s.act >= 2 ? s.drained * 1.5 + s.fear * 0.5 : 0;
+  const boards = s.act >= 3 ? Math.min(16, 2 + Math.floor(gone / 2)) : Math.min(6, Math.floor(gone / 4));
+  const flyers = s.act >= 2 ? Math.min(world.lamps.length, Math.floor(gone / 2)) : 0;
+  const broken = s.act >= 3 ? Math.min(world.lamps.length - 2, Math.floor(gone / 3)) : 0;
+  const sig = `${boards}.${flyers}.${broken}.${s.act}.${night}`;
+  if (sig === decaySig) return; decaySig = sig;
+  let k = 0;
+  for (const H of world.houses) for (const w of H.windows) w.boards.visible = (k++ * 7) % 16 < boards;
+  world.lamps.forEach((L, i) => {
+    const show = (i * 5) % world.lamps.length < flyers;
+    if (show && !L.flyer.visible) { L.flyer.material = new THREE.MeshToonMaterial({ map: flyerTex(NAMES[(i * 7 + s.town * 3) % NAMES.length]) }); }
+    L.flyer.visible = show; L.broken = (i * 3) % world.lamps.length < broken;
+  });
+  world.setNight(night, s.act);
+}
 
 // ---------------------------------------------------------------- using things
 const PROMPT = {
-  bed: () => (E.dreamsFor(s) > 0 ? `Sleep (+${E.dreamsFor(s)} dreams)` : 'Bed'), letter: 'Read', board: 'Look at the board', hatch: () => (E.lvl(s, 'end') ? 'Go down to her' : `Go down (floor ${E.startFloor(s)})`),
-  trunk: () => (s.flags.trunk ? 'Look inside' : 'Locked'), clock: () => `It's ${clock()}`, rope: 'Climb up the rope (keep everything)', stairs: 'Go down', note: 'Read',
+  board: () => 'Look at the clinic plan',
+  clock: () => `It's ${clock()}`,
+  chute: () => (s.carry.length ? `Drop ${s.carry.length} in the chute` : `Chute (${s.chute.length} waiting)`),
+  donation: () => (s.box.length ? `Take from the box (${s.box.length})` : 'Donation box (empty)'),
+  test: () => (s.flags.final ? 'Sit down' : s.selfT > 0 ? `Test chair (${Math.ceil(s.selfT)}s)` : 'Sit in the test chair'),
+  furnace: () => (carryBody ? `Put ${carryBody.name} in` : 'The boiler is warm'),
+  van: () => `Move the clinic (+${E.findingsFor(s)} findings)`,
+  machine: (h) => machinePrompt(h.i),
 };
+function machinePrompt(i) {
+  const m = s.machines[i];
+  if (i >= E.chairs(s)) return 'Not set up yet';
+  if (m.body) return carryBody ? 'Someone is still in the chair' : `Take ${m.body.name} out`;
+  const parts = [];
+  if (m.tank.n) parts.push(`Empty the jar (${m.tank.n})`);
+  const f = followers();
+  if (f.length && !personIn(m)) parts.push(`Seat ${f[0].name}`);
+  else if (s.carry.length && itemsWaiting(m) < E.stat(s, 'hopper') + (m.cur ? 0 : 1)) parts.push(`Load ${ITEMS[s.carry[0]].name}`);
+  if (parts.length) return parts.join(' · ');
+  if (m.cur) return `${m.cur.who ? m.cur.who.name : ITEMS[m.cur.k].name}: ${Math.ceil(m.cur.dur - m.cur.t)}s${m.tank.n >= E.stat(s, 'tank') ? ' · jar full' : ''}`;
+  return 'Empty chair';
+}
+const followers = () => people.filter((p) => p.state === 'follow');
+function lookPerson() {
+  const p = world.player, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  let best = null, bs = 0;
+  for (const q of people) {
+    if (!['wander', 'waiting', 'escape', 'linger', 'goto'].includes(q.state) || q.gone) continue;
+    const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+    if (d > E.stat(s, 'reach') + 1.2) continue;
+    const dot = (dx * fx + dz * fz) / (d || 1); if (dot < 0.8) continue;
+    const sc = dot - d * 0.05; if (sc > bs) { bs = sc; best = q; }
+  }
+  return best;
+}
+function personPrompt(q) {
+  if (q.state === 'escape') return `Grab ${q.name}`;
+  if (followers().length >= E.stat(s, 'sack')) return `${q.name}`;
+  if (q.state === 'waiting' || (q.state === 'goto' && q.volunteer)) return `Bring ${q.name} with you`;
+  if (q.pale) return `${q.name} (there's nothing left)`;
+  if (E.stat(s, 'invite')) return `Invite ${q.name}`;
+  return q.name;
+}
+function useOnPerson(q) {
+  if (q.state === 'escape') { q.state = 'follow'; q.slot = followers().length; q.fought = false; s.caught++; audio.hurt(); say(S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), q.name); return; }
+  if (followers().length >= E.stat(s, 'sack')) { hint('You can\'t bring any more at once.', 2); return; }
+  if (q.state === 'waiting' || q.volunteer) { if (q.seat) { q.seat.taken = null; q.seat = null; } q.state = 'follow'; q.slot = followers().length - 1; say(S.rand(['"Oh! My turn?"', '"Lead the way, doctor."', '"Is it going to hurt?"']), q.name); return; }
+  if (q.pale) { say(S.rand(['"..."', '"I already went."', '"Hello doctor."']), q.name); return; }
+  if (E.stat(s, 'invite')) { q.state = 'follow'; q.volunteer = true; q.slot = followers().length - 1; say(S.rand(['"The clinic? Sure, why not!"', '"I have heard good things!"', '"Well... alright."', '"My friend went there. I haven\'t seen her since."']), q.name); }
+  else say(S.rand(['"Morning!"', '"Lovely day for it."', '"Is that the new clinic?"']), q.name);
+}
 function use() {
-  if (!world || modalOpen() || busy) return;
-  const h = world.pickAt(2.6); if (!h) return;
+  if (!world) return;
+  const h = world.pickAt(E.stat(s, 'reach') + 1.0);
+  const q = lookPerson();
+  if (q && (!h || h.type === 'machine' && !followers().length)) { useOnPerson(q); return; }
+  if (!h) return;
   switch (h.type) {
     case 'board': openBoard(); break;
-    case 'letter': { const L = currentLetter(); s.flags.unread = false; paper(L.text, L.scrawl); if (s.act === 2) s.flags.nan2 = Math.min((s.flags.nan2 || 0) + 1, S.NAN2.length - 1); break; }
-    case 'bed': {
-      const d = E.dreamsFor(s);
-      if (!d) { hint(s.best >= 6 ? 'You\'re not tired. Go deeper first.' : 'You\'re not tired yet. (Reach floor 6.)', 3); break; }
-      confirmBox(`Go to sleep? You'll forget everything pinned on the board with glimmer, and all your glimmer. You'll keep your dreams: +${d}.`, () => {
-        const got = E.sleep(s); flash(1, 2500); audio.page();
-        log(`You slept for a long time. You dreamed ${got} dreams. The board is bare again.`, 'good', 10);
-        if (s.sleeps === 1) log('The board has a new corner for dreams.', 'good', 10);
-        storyChecks(); save();
-      });
+    case 'clock': log(`It's ${clock()} on ${S.fill('{day}')}.`, '', 5); break;
+    case 'chute': if (s.carry.length) { s.chute.push(...s.carry); s.carry = []; audio.pick(3); } break;
+    case 'donation': { const room = bag() - s.carry.length; if (!s.box.length) break; if (room <= 0) { hint('Your pockets are full.', 2); break; } s.carry.push(...s.box.splice(0, room)); audio.pick(2); break; }
+    case 'test': {
+      if (s.flags.final) { ending(); break; }
+      const v = E.selfTest(s);
+      if (v) { audio.giggle(); flash(s.act >= 3 ? '#600' : '#ffe890', 0.5, 700); log(selfLine(), s.act >= 3 ? 'bad' : 'good', 6); world.burst(-2.4, 1.4, -15, 0xffd860, 20, 2); }
+      else audio.no();
       break;
     }
-    case 'hatch': startTrip(E.lvl(s, 'end') && s.act >= 3 ? LAST_FLOOR : E.startFloor(s)); break;
-    case 'trunk':
-      if (s.flags.trunk) paper(S.TRUNK_OPEN);
-      else { $('dialhint').textContent = S.TRUNK_HINT; digits.forEach((d) => (d.value = '')); openModal('dial'); setTimeout(() => digits[0].focus(), 50); }
-      break;
-    case 'clock': hint(`It's ${clock()}${night ? '. You should be asleep.' : '.'}`, 3); break;
-    case 'rope': endTrip('rope'); break;
-    case 'stairs': descend(); break;
-    case 'note': { const f = trip.floor; s.notes[f] = 1; world.noteMesh.visible = false; paper(S.NOTES[f], f >= 10); break; }
+    case 'furnace': if (carryBody) {
+      const got = E.stat(s, 'furnace') ? 3 * E.stat(s, 'soulMult') : 0;
+      E.earn(s, { sp: 0, joy: 0, soul: got }); dropPerson(carryBody); carryBody = null;
+      audio.boom(); world.furnaceLight.intensity = 14; world.burst(2.6, 0.8, -14.4, 0xff6020, 30, 3);
+      if (got) log(`+${fmt(got)} souls`, 'bad', 4);
+    } break;
+    case 'van': confirmBox(`Move the clinic to a new town? You keep your findings, joy and souls, and everything marked "kept". The rest of the plan, and your sparkle, stay here. (+${E.findingsFor(s)} findings)`, moveTown); break;
+    case 'machine': useMachine(h.i); break;
   }
 }
-function attack() {
-  if (!trip || s.act < 2 || !E.stat(s, 'hatchet') || trip.atk > 0) return false;
-  trip.atk = 0.42;
-  const n = hush.swing(30 * E.stat(s, 'dmg'));
-  audio.swing(); if (n) audio.squelch();
-  world.camera.rotation.z = 0.06;
-  world.swingAnim();
-  return true;
+function selfLine() {
+  const n = s.selfUses;
+  if (s.act >= 3) return S.rand(['You feel nothing at all.', 'It takes something. You don\'t know what. You don\'t miss it.', 'Your hands have stopped shaking. They used to shake.']);
+  if (s.act === 2) return S.rand(['A warm buzz. A little less warm than last time.', 'You forget, briefly, why you started.', 'It tingles. You don\'t smile.']);
+  return n < 3 ? 'Ooh! A lovely tingle!' : S.rand(['Wheee!', 'A little tingle. You feel great!', 'Fizzy!']);
 }
-function fire() {
-  if (!trip || s.act < 2 || !E.stat(s, 'flaregun') || trip.alt > 0) return;
-  trip.alt = 1.1; hush.fire(60 * E.stat(s, 'dmg')); audio.flare();
-}
-function lightFlare() {
-  if (!trip || trip.flares <= 0) { if (trip) hint('No flares left.'); return; }
-  trip.flares--; trip.flareT = 8; hush.scatter(8); audio.flare(); flash(0.5, 1500);
+function useMachine(i) {
+  const m = s.machines[i], w = mach(i);
+  if (i >= E.chairs(s)) { hint('Buy another chair on the clinic plan.', 2.5); return; }
+  if (m.body) {
+    if (carryBody) { hint('Your hands are full.', 2); return; }
+    const p = byId.get(m.body.id); m.body = null;
+    if (p) { carryBody = p; p.state = 'carried'; p.g.visible = false; p.machine = -1; }
+    audio.squelch(); world.stain(w.x + w.f * 0.6, w.z + (Math.random() - 0.5), 1.2);
+    hint(E.stat(s, 'furnace') ? 'The boiler is at the back.' : 'The old boiler at the back will take it.', 3);
+    return;
+  }
+  let did = false;
+  if (m.tank.n) {
+    const got = E.empty(s, m); did = true; audio.amber();
+    world.burst(w.x - w.f * 0.9, 1.2, w.z, tierColor(got), 14, 2);
+    const parts = []; if (got.sp) parts.push(`+${fmt(got.sp)} sparkle`); if (got.joy) parts.push(`+${fmt(got.joy)} joy`); if (got.soul) parts.push(`+${fmt(got.soul)} souls`);
+    hint(parts.join('  '), 1.6);
+  }
+  const f = followers();
+  if (f.length && !personIn(m)) { seatPerson(f[0], i); followers().forEach((q, k) => { q.slot = k; }); return; }
+  const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - itemsWaiting(m);
+  if (s.carry.length && room > 0) { for (const k of s.carry.splice(0, room)) m.hop.push({ k }); audio.pick(1); did = true; }
+  if (!did && !m.cur) hint(s.carry.length ? 'It\'s full up.' : 'Find something to put in it.', 2);
 }
 
-// pointer: first click captures the mouse; after that, left click swings (later) or uses
-const canvas = $('view');
-addEventListener('pointerdown', (e) => {
-  if (e.target !== canvas && !(e.target.id === 'touch' && e.pointerType === 'mouse')) return;
-  audio.init();
-  if (e.button !== 0 || busy || modalOpen()) return;
-  if (!input.locked && !input.lockFailed && input.device !== 'touch') return; // this click is for capturing
-  if (!attack()) use();
-});
+// ---------------------------------------------------------------- the people
+let arrT = 10, folkT = 0, escT = 0;
+function townsfolk(dt) {
+  if ((folkT -= dt) > 0) return; folkT = 1.5;
+  const want = Math.round((s.act === 1 ? 7 : s.act === 2 ? 7 : 4) * (s.act >= 2 ? E.willing(s) : 1));
+  const walkers = people.filter((p) => p.state === 'wander' && !p.pale);
+  const p = world.player;
+  if (walkers.length < want) {
+    const loop = world.walkLoop; let best = loop[0], bd = -1;
+    for (const pt of loop) { const d = Math.hypot(pt[0] - p.x, pt[1] - p.z) + Math.random() * 6; if (d > bd) { bd = d; best = pt; } }
+    const q = addPerson({ x: best[0], z: best[1] }); q.wp = loop.indexOf(best);
+  } else if (walkers.length > want + 1) {
+    const far = walkers.find((q) => Math.hypot(q.x - p.x, q.z - p.z) > 18); if (far) dropPerson(far);
+  }
+  const pale = people.filter((q) => q.state === 'wander' && q.pale);
+  if (pale.length > 12) dropPerson(pale[0]);
+}
+function arrivals(dt) {
+  if (s.act < 2) return;
+  if ((arrT -= dt) > 0) return;
+  arrT = E.arrivalEvery(s) * (0.7 + Math.random() * 0.6);
+  const seats = world.seats.slice(0, E.stat(s, 'waiting'));
+  const coming = people.filter((p) => p.volunteer && (p.state === 'goto' || p.state === 'waiting')).length;
+  if (coming >= seats.length) return;
+  const q = addPerson({ x: (Math.random() - 0.5) * 2, z: 43.5 }); q.volunteer = true;
+  goTo(q, 'door', [0, -2.5], (p) => findSeat(p));
+  if (!s.seen.firstVol) { s.seen.firstVol = 1; log('Someone is walking up the road towards the clinic.', 'good', 8); }
+}
+function findSeat(p) {
+  const seat = world.seats.slice(0, E.stat(s, 'waiting')).find((st) => !st.taken);
+  if (!seat) { p.state = 'wander'; p.volunteer = false; return; }
+  seat.taken = p.id; p.seat = seat;
+  goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitY = 0.54; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.06, seat.z - Math.cos(seat.yaw) * 0.06, seat.yaw, 0.54); });
+}
+function checkin() {
+  if (!E.stat(s, 'checkin')) return;
+  for (const p of people) {
+    if (p.state !== 'waiting') continue;
+    const i = s.machines.findIndex((m, k) => k < E.chairs(s) && !personIn(m) && !heading(k));
+    if (i < 0) return;
+    if (p.seat) { p.seat.taken = null; p.seat = null; }
+    p.machine = i;
+    goTo(p, 'm' + i, [mach(i).front.x, mach(i).front.z], (q) => { if (personIn(s.machines[i])) { q.machine = -1; findSeat(q); } else seatPerson(q, i); });
+  }
+}
+function escapes(dt) {
+  if (s.act < 2) return;
+  if ((escT -= dt) > 0) return; escT = 1;
+  const rate = 0.005 * E.stat(s, 'escape') * (s.act >= 3 ? 1.5 : 1);
+  for (let i = 0; i < E.chairs(s); i++) {
+    const m = s.machines[i];
+    if (!m.cur?.who || Math.random() > rate) continue;
+    const p = byId.get(m.cur.who.id); m.cur = null;
+    if (!p) continue;
+    p.state = 'escape'; p.machine = -1; p.fought = false; p.timer = 0;
+    p.x = mach(i).front.x; p.z = mach(i).front.z;
+    audio.scream(); say(S.rand(S.RUNNING), p.name);
+    if (!s.seen.firstEsc) { s.seen.firstEsc = 1; hint('Someone got out of their chair! Catch them before they reach the road out of town.', 5); }
+  }
+}
+function finished(e) {
+  const w = mach(e.i);
+  if (!e.who) {
+    world.burst(w.x, 1.0, w.z, e.k === 'shroom' ? 0x9fe8ff : 0xffe080, 10, 1.8); audio.drip();
+    const L = S.LINES[e.k]?.[s.act - 1]; if (L && L.length && Math.random() < 0.18) log(S.fill(S.rand(L)), '', 6);
+    return;
+  }
+  const p = byId.get(e.who.id);
+  const L = S.LINES[e.k][Math.min(2, s.act - 1)];
+  if (L.length && Math.random() < 0.6) say(S.rand(L), e.who.name);
+  if (e.k === 'deep') {
+    audio.squelch();
+    for (let k = 0; k < 3; k++) world.stain(w.x + w.f * (0.3 + Math.random() * 0.9), w.z + (Math.random() - 0.5) * 1.4, 1 + Math.random());
+    world.stain(-w.f * 7.85, w.z + (Math.random() - 0.5) * 1.2, 1.3, w.f * Math.PI / 2);
+    if (p) { makeDead(p.parts); p.dead = true; p.state = 'body'; s.machines[e.i].body = { ...e.who, id: p.id }; }
+    return;
+  }
+  if (p) {
+    makePale(p.parts); p.machine = -1; p.volunteer = false;
+    p.x = w.front.x; p.z = w.front.z;
+    if (Math.random() < 0.5) say(S.rand(S.LEAVING), p.name);
+    goTo(p, 'out', [0, 5], (q) => { q.state = 'wander'; q.wp = 3; });
+  }
+}
 
-// ---------------------------------------------------------------- crashes
-const crashEl = $('crash');
-let busy = false;
-function crashWindow(title, msg, buttons) {
-  crashEl.className = ''; crashEl.hidden = false;
-  crashEl.innerHTML = `<div class="win"><div class="tb">${title}</div><div class="body"><div class="ico">✕</div><div>${msg}</div></div><div class="btns">${buttons.map((b, i) => `<button data-i="${i}">${b}</button>`).join('')}</div></div>`;
-  return new Promise((res) => { crashEl.onclick = (e) => { const b = e.target.closest('button'); if (b) { crashEl.onclick = null; res(+b.dataset.i); } }; });
+// ---------------------------------------------------------------- moving town
+function moveTown() {
+  busy = true; input.releaseLock();
+  darkLines(S.MOVE, () => {
+    for (const p of [...people]) dropPerson(p);
+    carryBody = null; s.carryBody = null;
+    const got = E.move(s);
+    buildWorld(); syncChairs(); applyAct(); decay();
+    world.player.x = 4.2; world.player.z = -3.4; world.player.yaw = Math.PI * 0.62;
+    darkButton(`Open up in ${TOWNS[Math.min(s.town, 3)]}`, () => { busy = false; input.enabled = true; log(`+${got} findings. The clinic plan has a new corner for them.`, 'good', 10); save(); });
+  }, 2400);
 }
-function blackout(cls = 'black') { crashEl.hidden = false; crashEl.className = cls; crashEl.innerHTML = ''; }
-const HUSH_FACE = (() => {
-  let teeth = '';
-  for (let i = 0; i < 14; i++) { const x = 112 + i * 12.5, h = 18 + (i % 3) * 7; teeth += `<path d="M${x} 232 l6 ${h} l6 -${h}z" fill="#fff6e0"/><path d="M${x} 318 l6 -${h - 4} l6 ${h - 4}z" fill="#fff6e0"/>`; }
-  let fuzz = ''; for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2; fuzz += `<circle cx="${200 + Math.cos(a) * 165}" cy="${210 + Math.sin(a) * 160}" r="${26 + (i % 4) * 6}" fill="#2a2430"/>`; }
-  const btn = (cx) => `<circle cx="${cx}" cy="160" r="38" fill="#f4f0e8" stroke="#c8c0b0" stroke-width="4"/>${[[-10, -10], [10, -10], [-10, 10], [10, 10]].map(([a, b]) => `<circle cx="${cx + a}" cy="${160 + b}" r="5" fill="#0a0505"/>`).join('')}<path d="M${cx - 14} 146 L${cx + 14} 174 M${cx + 14} 146 L${cx - 14} 174" stroke="#3a2a2a" stroke-width="3"/>`;
-  return `<svg class="scare" viewBox="0 0 400 400">${fuzz}<circle cx="200" cy="210" r="165" fill="#2a2430"/>${btn(140)}${btn(260)}` +
-    `<path d="M100 228 Q200 214 300 228 Q312 280 290 330 Q200 350 110 330 Q88 280 100 228z" fill="#5a0008"/>${teeth}` +
-    `<path d="M100 228 l-12 -8 M300 228 l12 -8 M110 330 l-10 8 M290 330 l10 8" stroke="#e8e0d0" stroke-width="3"/>` +
-    `<path d="M160 340 q4 30 0 52 q-4 -22 0 -52z M236 342 q5 34 0 50 q-5 -16 0 -50z" fill="#8a0010"/></svg>`;
-})();
 
-function darkLines(lines, then, gap = 2000) {
-  const d = $('dark'), dl = $('darklog'); d.classList.remove('gone'); dl.innerHTML = '';
-  for (const b of d.querySelectorAll('.big')) b.remove();
-  lines.forEach((t, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(t); dl.appendChild(p); }, 500 + i * gap));
-  setTimeout(then, 500 + lines.length * gap);
+// ---------------------------------------------------------------- caught
+function caught() {
+  audio.roar(); flash('#400', 1, 1500);
+  log(S.rand(S.CAUGHT), 'bad', 8);
+  s.carry = [];
+  if (carryBody) { dropPerson(carryBody); carryBody = null; }
+  for (const f of followers()) { f.state = 'wander'; f.volunteer = false; }
+  world.player.x = 4.2; world.player.z = -3.4;
+  threat.despawn(70);
 }
-function darkButton(text, fn) { const b = document.createElement('button'); b.className = 'big'; b.textContent = text; b.onclick = () => { b.remove(); $('dark').classList.add('gone'); fn(); }; $('dark').appendChild(b); }
 
-async function crash1() {
-  busy = true; input.releaseLock(); input.enabled = false; audio.silence(60);
-  await wait(1200);
-  const pick = await crashWindow(S.TITLE, `<b>${S.CRASH}</b><br><br>If you close the program, you might lose information.`, ['Close the program', 'Wait for the program to respond']);
-  if (pick === 1) { crashEl.querySelector('.tb').textContent = `${S.TITLE} (Not Responding)`; await wait(2600); }
-  blackout('black glitch'); audio.glitch();
-  await wait(900);
-  blackout(); crashEl.innerHTML = HUSH_FACE; audio.scream();
-  await wait(450);
-  blackout();
-  s.act = 2; s.flags.nan2 = 0; save();
-  await wait(1800);
-  crashEl.hidden = true;
-  darkLines(S.AFTER_CRASH, () => darkButton('Get up', () => { applyAct(); busy = false; input.enabled = true; log(S.ACT2, 'bad', 14); audio.setMode('hub'); save(); }), 2300);
-}
-async function crash2() {
-  busy = true; input.releaseLock(); input.enabled = false; audio.silence(60);
-  flash(1, 1600); audio.roar();
-  await wait(1400);
-  await crashWindow(S.TITLE, `<b>${S.CRASH2}</b><br><br>A problem caused the program to stop working correctly. Please close the program.`, ['Close program']);
-  blackout('black glitch'); audio.glitch();
-  await wait(1500);
-  s.act = 3; save();
-  crashEl.hidden = true;
-  darkLines(S.ACT3, () => darkButton('Light the lantern', () => { applyAct(); busy = false; input.enabled = true; startTrip(20); save(); }), 2400);
-}
+// ---------------------------------------------------------------- the end
 function ending() {
-  busy = true; input.releaseLock(); s.flags.ended = true;
-  setTimeout(() => { if (trip) { trip.over = false; endTrip('rope', true); } save(); }, 100);
+  busy = true; input.releaseLock(); s.flags.ended = true; save();
+  audio.silence(120);
   const el = $('ending'); el.hidden = false; el.innerHTML = '';
-  S.ENDING.forEach((line, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(line); el.appendChild(p); }, 2000 + i * 4200));
+  S.ENDING.forEach((line, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(line); el.appendChild(p); }, 1500 + i * 4000));
   setTimeout(() => {
     const p = document.createElement('p'); p.className = 'small';
-    const h = Math.floor(s.playTime / 3600), m = Math.floor((s.playTime % 3600) / 60);
-    p.textContent = `You spent ${h ? h + 'h ' : ''}${m}m in the Mossbottom, starting ${s.firstDate}. ${s.trips} trips down. ${fmt(s.kills)} Hushes set free.`;
+    p.textContent = `You ran the Bright Side Clinic for ${fmtTime(s.playTime)}, starting ${s.firstDate}. ${s.people} people. ${s.moves + 1} town${s.moves ? 's' : ''}. ${s.escapes} got away.`;
     el.appendChild(p);
-    const b = document.createElement('button'); b.className = 'big'; b.textContent = 'Stay a while';
-    b.onclick = () => { el.hidden = true; busy = false; input.enabled = true; };
+    const b = document.createElement('button'); b.className = 'big'; b.textContent = 'Start again';
+    b.onclick = () => { saveBlocked = true; store.del(KEY); location.reload(); };
     el.appendChild(b);
-  }, 2000 + S.ENDING.length * 4200 + 1000);
-}
-
-function applyAct() {
-  body.classList.toggle('act1', s.act === 1); body.classList.toggle('act2', s.act === 2); body.classList.toggle('act3', s.act >= 3);
-  world?.setAct(s.act); audio.act = s.act;
-  world?.setSky(night);
+  }, 1500 + S.ENDING.length * 4000 + 1000);
 }
 
 // ---------------------------------------------------------------- settings
-$('settingsbtn').addEventListener('click', () => { $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality; $('wipe').textContent = s.act === 1 ? 'Start over completely' : 'Forget everything'; openModal('settings'); });
+$('settingsbtn').addEventListener('click', () => { $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality; openModal('settings'); });
 $('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
 $('vol').addEventListener('input', (e) => { prefs.vol = +e.target.value; audio.setVolume(prefs.vol); savePrefs(); });
 $('quality').addEventListener('change', (e) => { prefs.quality = e.target.value; savePrefs(); hint('Takes effect next time the game opens.', 3); });
-$('wipe').addEventListener('click', () => { $('settings').hidden = true; confirmBox(s.act === 1 ? 'Start again from the very beginning? Everything will be gone.' : 'Forget everything? You can. She won\'t.', () => { saveBlocked = true; store.del(KEY); location.reload(); }); });
+$('wipe').addEventListener('click', () => { $('settings').hidden = true; confirmBox('Start again from the very beginning? Everything will be gone.', () => { saveBlocked = true; store.del(KEY); location.reload(); }); });
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !$('board').hidden) closeBoard();
-  if (e.code === 'Tab') e.preventDefault();
+  if (e.code === 'Tab') { e.preventDefault(); if ($('board').hidden && !modalOpen()) openBoard(); else if (!$('board').hidden) closeBoard(); }
 });
 
+// ---------------------------------------------------------------- guidance
+function guide() {
+  const g = s.seen;
+  if (!g.g1 && !world.inside()) { g.g1 = 1; hint('Things are lying about town. Walk near them to pick them up.', 5); }
+  else if (!g.g2 && s.carry.length) { g.g2 = 1; hint('Take them to the chair in the back room of the clinic and press E.', 5); }
+  else if (!g.g3 && s.machines[0].tank.n) { g.g3 = 1; hint('Empty the chair\'s jar (E) to collect the sparkle.', 5); }
+  else if (!g.g4 && s.sparkle >= 10) { g.g4 = 1; hint('Spend sparkle on the clinic plan, on the wall in reception (or press Tab).', 6); }
+}
+
 // ---------------------------------------------------------------- every frame
-let saveT = 10, uiT = 0, promptT = 0, nightT = 30, chatT = 40, heartT = 0, dripT = 3, burning = false;
+let saveT = 10, uiT = 0, promptT = 0, nightT = 30, collectT = 0, guideT = 1, decayT = 0, heartT = 0, flickT = 0, chatT = 50;
 function frame(dt) {
-  E.tick(s, dt);
-  if (busy || !world) return;
+  if (!world) return;
+  const paused = modalOpen();
   const k = input.consume(dt);
   const p = world.player;
-  const paused = modalOpen();
-  if (!paused) {
+  // the clinic keeps running, even with the board open
+  const ev = E.step(s, dt);
+  for (const e of ev) if (e.type === 'done') finished(e); else if (e.type === 'piped') { world.resLiquid.scale.y = Math.min(2.4, world.resLiquid.scale.y + 0.25); }
+  world.resLiquid.scale.y = Math.max(0.5, world.resLiquid.scale.y - dt * 0.15); world.resLiquid.position.y = 0.2 + world.resLiquid.scale.y * 0.5 * 0.6;
+  world.resLiquid.material.color.set(s.act >= 3 ? TIER.soul : s.act === 2 ? TIER.joy : TIER.sp);
+  if (!paused && input.enabled) {
     p.yaw -= k.lookX * prefs.sens; p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - k.lookY * prefs.sens));
-    let speed = trip ? E.stat(s, 'speed') : 2.6;
-    if (k.sprint) speed *= 1.35;
-    if (trip && trip.dark > 0) speed *= 0.6;
+    let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1);
     const moved = world.move(dt, k.x, k.y, speed);
     if (moved && Math.floor(p.bob / Math.PI) !== Math.floor((p.bob - moved * 2.6) / Math.PI)) audio.step2();
-    for (const ev of k.events) {
-      if (ev === 'use') use();
-      if (ev === 'flash') lightFlare();
-      if (ev === 'throw') fire();
-    }
+    for (const e of k.events) if (e === 'use') use();
   }
-  if (trip && !trip.over && !paused) tripFrame(dt, k);
+  // picking things up as you walk past
+  if ((collectT -= dt) <= 0) {
+    collectT = 0.1;
+    const room = carryBody ? 0 : bag() - s.carry.length;
+    if (room > 0) for (const it of world.collectNear(E.stat(s, 'reach'), room)) { s.carry.push(it.kind); audio.pick(s.carry.length); }
+  }
+  spawnItems(dt);
+  // the player field, for things that follow you
+  const pc = world.cell(p.x, p.z).join(',');
+  if ((pFieldT -= dt) <= 0 && (pc !== pCell || !pField)) { pCell = pc; pFieldT = 0.25; pField = world.bfs([[p.x, p.z]]); }
+  ctx.flee = E.stat(s, 'flee'); ctx.locks = E.stat(s, 'locks'); ctx.hunt = E.stat(s, 'hunt');
+  townsfolk(dt); arrivals(dt); escapes(dt);
+  if ((guideT -= dt) <= 0) { guideT = 1; guide(); checkin(); syncChairs(); showBought(); }
+  for (const q of [...people]) {
+    if (q.state === 'carried' || q.gone) continue;
+    q.update(dt, ctx);
+    if (q.state === 'escaped') { E.escaped(s); dropPerson(q); log(`${q.name} got away. The town will hear about this.`, 'bad', 8); }
+  }
+  // the thing under the floor
+  let near = 99;
+  if (s.act >= 3 && threat) {
+    if (!threat.active && (threat.cool -= dt) <= 0 && s.drained >= 2) { threat.spawn(); audio.roar(); if (!s.seen.threat) { s.seen.threat = 1; log('Something is coming up through the hatch in the back room. It\'s made of them.', 'bad', 10); } }
+    const r = threat.update(dt, ctx); near = r.d;
+    if (r.caught) caught();
+    if (threat.active && Math.hypot(threat.x - p.x, threat.z - p.z) > 45) threat.despawn(30);
+  }
+  if (near < 10 && (heartT -= dt) <= 0) { heartT = 0.35 + near * 0.08; audio.heart(Math.min(1, 1.4 - near / 10)); }
+  $('dim').style.opacity = near < 6 ? (6 - near) / 8 : 0;
+  // flickering lights, later on
+  if (s.act >= 2 && (flickT -= dt) <= 0) {
+    flickT = s.act >= 3 ? 0.05 + Math.random() * 0.4 : 0.5 + Math.random() * 3;
+    for (const L of world.ceilLights) { const off = Math.random() < (s.act >= 3 ? 0.25 : 0.05); L.l.intensity = off ? 0.2 : s.act >= 3 ? 2 : 3; L.panel.material.color.set(off ? 0x7a7a70 : 0xfffdf0); }
+  }
+  world.furnaceLight.intensity = Math.max(s.act >= 3 ? 2 + Math.sin(world.time * 7) * 0.6 : 0, world.furnaceLight.intensity - dt * 8);
+  world.testLight.material.color.set(s.flags.final ? (Math.floor(world.time * 3) % 2 ? 0xff2020 : 0x400000) : s.selfT > 0 ? 0xc04040 : 0x7ad87a);
+  drawChairs(dt);
   world.update(dt);
   audio.tick(night);
   // what you're looking at
   if ((promptT -= dt) <= 0) {
     promptT = 0.12;
-    const h = paused ? null : world.pickAt(2.6);
-    const pr = h ? PROMPT[h.type] : '';
-    $('prompt').textContent = typeof pr === 'function' ? pr() : pr || '';
-    $('crosshair').classList.toggle('hot', !!h);
+    let text = '', hot = false;
+    if (!paused) {
+      const h = world.pickAt(E.stat(s, 'reach') + 1.0), q = lookPerson();
+      if (q && (!h || h.type === 'machine' && !followers().length)) { text = personPrompt(q); hot = true; }
+      else if (h) { const f = PROMPT[h.type]; text = f ? f(h) : ''; hot = true; }
+    }
+    $('prompt').textContent = text; $('crosshair').classList.toggle('hot', hot);
     $('clicktolook').hidden = input.locked || input.lockFailed || input.device === 'touch' || paused || !input.enabled;
   }
-  // upstairs numbers
   if ((uiT -= dt) <= 0) {
     uiT = 0.2;
-    $('bar').hidden = !!trip;
-    $('trip').hidden = !trip;
-    $('glimmer').textContent = fmt(s.glimmer);
-    const ir = E.idleRate(s); $('gps').textContent = ir ? `+${fmt(ir)}/s` : '';
-    $('r-amber').hidden = s.act < 2 && !s.amber; $('amber').textContent = fmt(s.amber);
-    $('r-dreams').hidden = !s.sleeps && !s.dreams; $('dreams').textContent = fmt(s.dreams);
+    $('sp').textContent = fmt(s.sparkle);
+    $('r-joy').hidden = s.act < 2; $('joy').textContent = fmt(s.joy);
+    $('r-soul').hidden = s.act < 3; $('soul').textContent = fmt(s.soul);
+    $('r-fi').hidden = !s.moves && !s.findings; $('fi').textContent = fmt(s.findings);
+    const ct = carryText(); $('carry').textContent = ct; $('carry').hidden = !ct;
+    const fl = followers(); $('follow').hidden = !fl.length; $('follow').textContent = fl.length ? `With you: ${fl.map((q) => q.name).join(', ')}` : '';
+    $('mood').hidden = s.act < 2; $('moodbar').style.width = E.willing(s) * 100 + '%';
+    $('moodtxt').textContent = s.act < 2 ? '' : E.willing(s) > 0.7 ? 'The town is happy to help' : E.willing(s) > 0.35 ? 'The town is getting nervous' : E.canMove(s) ? 'The town is afraid. Time to move on?' : 'The town is afraid';
     renderBoard();
   }
-  // the real clock
+  if ((decayT -= dt) <= 0) { decayT = 2; decay(); }
   if ((nightT -= dt) <= 0) {
     nightT = 30; world.drawClock();
-    const n = isNight(); if (n !== night) { night = n; world.setSky(n); }
-    if (n && !s.seen['night' + new Date().toDateString()]) { s.seen['night' + new Date().toDateString()] = 1; log(S.nightText(s.act), 'bad', 10); }
+    const n = isNight(); if (n !== night) { night = n; world.setNight(n, s.act); }
+    const key = 'night' + new Date().toDateString();
+    if (n && !s.seen[key]) { s.seen[key] = 1; log(S.fill(S.rand(S.NIGHT)), s.act >= 2 ? 'bad' : '', 10); }
   }
-  // the sprites
-  if (!trip && (chatT -= dt) <= 0) { chatT = 35 + Math.random() * 40; if (E.lvl(s, 'sprites') || s.sleeps) { const L = s.act === 1 ? S.SPRITE_LINES : S.SPRITE_LINES_2; log(L[Math.floor(Math.random() * L.length)], '', 6); audio.giggle(); } }
+  // now and then, someone in a chair talks to you
+  if (s.act >= 2 && (chatT -= dt) <= 0) {
+    chatT = 70 + Math.random() * 80;
+    const sat = people.filter((q) => q.state === 'seated');
+    if (sat.length) { const q = S.rand(sat); const L = S.LINES[s.act >= 3 ? 'deep' : 'person'][Math.min(2, s.act - 1)]; if (L.length) say(S.rand(L), q.name); }
+  }
   if (hintT > 0 && (hintT -= dt) <= 0) $('hint').classList.remove('show');
   if ((saveT -= dt) <= 0) { saveT = 10; save(); }
-}
-
-function tripFrame(dt, k) {
-  const t = trip;
-  t.atk -= dt; t.alt -= dt; t.flareT -= dt; t.comboT -= dt;
-  if (t.comboT <= 0) t.combo = 0;
-  // the lantern
-  const boss = t.floor >= LAST_FLOOR;
-  t.oil = DEV.infinite ? t.oilMax : Math.max(0, t.oil - dt);
-  const frac = t.oil / t.oilMax;
-  const light = t.oil > 0 ? world.setLantern(E.stat(s, 'radius'), frac, frac < 0.15 ? 0.4 : 0) : world.setLantern(E.stat(s, 'radius'), 0);
-  if (t.oil <= 0) {
-    t.dark += dt;
-    if (t.dark > 5) { log(S.BLACKOUT, 'bad', 8); endTrip('blackout'); return; }
-  }
-  // picking things up
-  for (const it of world.collect(E.stat(s, 'magnet'))) {
-    if (it.kind === 'glimmer') { t.glimmer += E.glimmerValue(s, t.floor); t.combo++; t.comboT = 1.2; audio.pick(t.combo); }
-    else { t.amber += E.amberValue(s, t.floor); audio.amber(); }
-  }
-  // braziers
-  for (const b of world.braziers) if (!b.lit && Math.hypot(b.x - world.player.x, b.z - world.player.z) < 1.4 && t.oil > 3) {
-    b.lit = true; b.fire.visible = true; b.light.intensity = 6; t.oil -= 3; audio.flare();
-    const left = world.braziers.filter((x) => !x.lit).length;
-    hint(left ? `${left} more` : 'Something below opens.', 2);
-    if (!left && world.stairsRing) world.stairsRing.material.color.set(0x9fe0c0);
-  }
-  // the things in the dark
-  const fighting = s.act >= 2;
-  const holding = input.held && fighting && E.stat(s, 'hatchet');
-  if (holding) attack();
-  const burn = fighting ? E.stat(s, 'burn') : 0;
-  const ev = hush.update(dt, { light: t.oil > 0 ? light : 0, oilFrac: frac, flare: t.flareT, burn, burnR: E.stat(s, 'burnR') * 0.9, dmg: E.stat(s, 'dmg'), armour: E.stat(s, 'armour'), fireflies: fighting ? E.stat(s, 'fireflies') : 0, thorns: 0 });
-  const burningNow = burn > 0 && hush.list.some((e) => Math.hypot(e.x - world.player.x, e.z - world.player.z) < light * E.stat(s, 'burnR') * 0.9);
-  if (burningNow !== burning) { burning = burningNow; audio.burn(burning); }
-  for (const kd of ev.kills) {
-    s.kills++; audio.squelch();
-    if (kd.boss) { ending(); return; }
-    const a = Math.max(1, Math.round(E.amberValue(s, Math.max(10, t.floor)) * 0.6));
-    t.amber += a;
-    t.oil = Math.min(t.oilMax, t.oil + E.stat(s, 'thirst'));
-  }
-  if (ev.hurt > 0) { t.hp -= ev.hurt; t.hurtT = 0.35; audio.hurt(); world.camera.rotation.z = (Math.random() - 0.5) * 0.1; }
-  t.hp = Math.min(t.hpMax, t.hp + E.stat(s, 'regen') * dt);
-  t.hurtT -= dt;
-  if (ev.caught || t.hp <= 0) { caught(); return; }
-  // heartbeat when they're close
-  if (ev.near < 6 && (heartT -= dt) <= 0) { heartT = 0.4 + ev.near * 0.12; audio.heart(Math.min(1, 1.6 - ev.near / 5)); }
-  if ((dripT -= dt) <= 0) { dripT = 1 + Math.random() * 4; audio.drip(); }
-  $('dim').style.opacity = t.hurtT > 0 ? 0.8 : s.act === 1 && ev.near < 3 ? (3 - ev.near) / 4 : t.oil <= 0 ? 0.6 : 0;
-  // boss taunts
-  if (boss && Math.random() < dt / 9) log(`"${S.BOSS_TAUNTS[Math.floor(Math.random() * S.BOSS_TAUNTS.length)]}"`, 'bad', 6);
-  // hud
-  $('floor').textContent = `Floor ${t.floor}`;
-  $('flares').textContent = t.flares ? `${t.flares} flare${t.flares > 1 ? 's' : ''} (F)` : '';
-  $('oilbar').style.width = frac * 100 + '%'; $('oiltxt').textContent = `${Math.ceil(t.oil)}s of oil`;
-  $('oilbar').parentElement.classList.toggle('low', frac < 0.2);
-  $('hpwrap').hidden = s.act < 2; $('hpbar').style.width = Math.max(0, t.hp / t.hpMax) * 100 + '%';
-  $('tg').textContent = fmt(t.glimmer); $('ta-wrap').hidden = !t.amber; $('ta').textContent = fmt(t.amber);
-  drawMap();
-  const cp = $('compass');
-  cp.hidden = !E.stat(s, 'compass') || !world.stairsPos;
-  if (!cp.hidden) { const dx = world.stairsPos.x - world.player.x, dz = world.stairsPos.z - world.player.z; const a = Math.atan2(-dx, -dz) - world.player.yaw; cp.firstElementChild.style.transform = `rotate(${-a}rad)`; }
-  void k;
 }
 
 // ---------------------------------------------------------------- time away
@@ -539,7 +665,11 @@ let hiddenAt = 0, last = performance.now();
 function cameBack(secs) {
   if (secs < 5) return;
   const got = E.offline(s, secs);
-  if (secs >= 60 && got > 0) log(S.awayText(s.act, secs, fmt(got)), s.act === 1 ? 'nan' : 'bad', 14);
+  for (const e of got.done) if (e.who && e.k === 'person') { const p = byId.get(e.who.id); if (p) dropPerson(p); }
+  syncChairs();
+  const parts = [];
+  if (got.sp >= 1) parts.push(`${fmt(got.sp)} sparkle`); if (got.joy >= 1) parts.push(`${fmt(got.joy)} joy`); if (got.soul >= 1) parts.push(`${fmt(got.soul)} souls`);
+  if (secs >= 60 && parts.length) log(S.fill(S.AWAY[Math.min(2, s.act - 1)], { away: fmtTime(secs) }) + ` (+${parts.join(', ')})`, s.act === 1 ? 'good' : 'bad', 14);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); save(); }
@@ -553,20 +683,23 @@ function loop(now) {
   try { frame(dt); } catch (e) { console.error(e); }
 }
 function boot() {
+  if (!world) { darkLines(['This game needs WebGL, which this browser has turned off.'], () => {}); return; }
+  buildWorld();
   applyAct();
-  if (s.flags.pending) { E.gain(s, s.flags.pending.g || 0); s.amber += Math.floor(s.flags.pending.a || 0); delete s.flags.pending; log('You must have dozed off down there. You woke up in bed, holding some of what you found.', 'bad', 9); }
   const away = (Date.now() - (s.lastSeen || Date.now())) / 1000;
-  if (!world) { darkLines(['Something is wrong with your eyes.', 'This game needs WebGL, which this browser has turned off.'], () => {}); return; }
-  world.goHub(); world.setSky(night);
+  syncChairs();
+  // seed the town with a few things to find
+  for (let k = 0; k < 10; k++) world.spawnItem('flower');
+  for (let k = 0; k < 3; k++) world.spawnItem('toy');
+  if (s.flags.ended) { ending(); requestAnimationFrame(loop); return; }
   if (!s.seen.intro) {
-    darkLines(S.INTRO, () => darkButton('Go inside', () => { s.seen.intro = 1; input.enabled = true; audio.init(); audio.setMode('hub'); hint('Click to look around · WASD to walk · E to use', 6); save(); }), 2300);
+    darkLines(S.INTRO, () => darkButton('Open the clinic', () => { s.seen.intro = 1; input.enabled = true; audio.init(); audio.setMode('hub'); hint('Click to look around · WASD to walk · E to use', 6); save(); }), 2300);
   } else {
     $('dark').classList.add('gone'); input.enabled = true;
-    if (s.act === 1 && s.best >= 10) setTimeout(crash1, 1000);
-    if (s.flags.unread) log('There\'s a letter on the table.', 'nan', 7);
+    if (s.flags.final) log('The test chair is waiting for you.', 'bad', 8);
   }
   cameBack(away);
-  storyChecks();
+  document.fonts?.ready.then(() => { posterAct = 0; decay(); });
   requestAnimationFrame(loop);
 }
 boot();
@@ -574,8 +707,14 @@ addEventListener('pointerdown', () => audio.init(), { once: true });
 
 // for testing
 window.__game = {
-  dev(bright = true, infinite = true) { DEV.infinite = infinite; if (world) world.bright = bright; },
-  get s() { return s; }, E, get world() { return world; }, hush, audio, get trip() { return trip; },
-  give(g = 1e6, a = 0, d = 0) { E.gain(s, g); s.amber += a; s.dreams += d; },
-  startTrip, enterFloor, endTrip, use, openBoard, closeBoard, crash1, crash2, save, toWorld,
+  get s() { return s; }, E, get world() { return world; }, get people() { return people; }, get threat() { return threat; }, audio, input,
+  give(sp = 1e6, joy = 0, soul = 0, findings = 0) { s.sparkle += sp; s.joy += joy; s.soul += soul; s.findings += findings; },
+  buy(id, n = 1) { let k = 0; for (let i = 0; i < n; i++) { const nd = NODE[id]; s[nd.cur] += E.nodeCost(s, nd); if (E.buy(s, id)) { k++; applyBuy(id); } } return k; },
+  setAct(a) { s.act = a; applyAct(); posterAct = 0; decay(); },
+  use, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
+  look(x, z, yaw, pitch = 0) { const p = world.player; p.x = x; p.z = z; p.yaw = yaw; p.pitch = pitch; },
+  tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
+  get carryBody() { return carryBody; },
+  skipIntro() { darkTimers.forEach(clearTimeout); s.seen.intro = 1; busy = false; $('dark').classList.add('gone'); input.enabled = true; },
 };
+void basic;
