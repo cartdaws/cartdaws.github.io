@@ -1,184 +1,86 @@
-// The economy, kept free of the page so it can be simulated on its own.
-import { BUILDINGS, B, GROWTH, SPROUT, UPGRADES, UP } from './data.js';
+// The economy, free of the page so it can be simulated.
+import { NODES, NODE, BASE, LAST_FLOOR } from './data.js';
 
 export function newState() {
-  const b = {}; for (const x of BUILDINGS) b[x.id] = 0;
   return {
-    v: 1, act: 1,
-    petals: 0, sap: 0, seeds: 0, seedsTotal: 0, ash: 0,
-    totalPetals: 0, lifetimePetals: 0, runTime: 0, playTime: 0,
-    b, sprouts: 0, up: {}, flags: {}, notes: {}, seen: {},
-    clicks: 0, composted: 0, compostOn: true, compostT: 0,
-    replants: 0, kills: 0, wave: 0, hp: 100,
-    blights: 0, moonWatched: false,
-    startedAt: Date.now(), lastSeen: Date.now(), firstDate: new Date().toDateString(),
+    v: 2, act: 1,
+    glimmer: 0, amber: 0, dreams: 0, dreamsTotal: 0,
+    up: {},            // node id -> level
+    best: 0,           // deepest floor ever reached
+    cycleBest: 0,      // deepest floor since the last sleep
+    totalGlimmer: 0, lifetimeGlimmer: 0,
+    trips: 0, deaths: 0, kills: 0, sleeps: 0,
+    flags: {}, notes: {}, seen: {},
+    playTime: 0, lastSeen: Date.now(), firstDate: new Date().toDateString(),
   };
 }
 
-const fxProduct = (s, key, d = 1) => {
-  let m = d;
-  for (const id in s.up) { const f = UP[id]?.fx; if (f && f[key] !== undefined) m *= f[key]; }
-  return m;
-};
-const fxSum = (s, key) => {
-  let a = 0;
-  for (const id in s.up) { const f = UP[id]?.fx; if (f && f[key] !== undefined) a += f[key]; }
-  return a;
-};
-export const has = (s, flag) => { for (const id in s.up) if (UP[id]?.fx.flag === flag) return true; return false; };
+export const lvl = (s, id) => s.up[id] || 0;
 
-export function bldMult(s, id) {
-  let m = 1;
-  for (const k in s.up) { const f = UP[k]?.fx; if (f?.bld && f.bld[0] === id) m *= f.bld[1]; }
-  return m;
-}
-
-export function allMult(s) {
-  let m = fxProduct(s, 'all');
-  m *= 1 + 0.25 * s.seedsTotal;
-  m *= 1 + 0.08 * Math.min(s.composted, 40);
-  m *= Math.max(0.35, 1 - 0.15 * s.blights);
-  return m;
-}
-
-export function bldRate(s, id) {
-  const b = B[id];
-  let r = b.prod * bldMult(s, id) * allMult(s);
-  if (id === 'moon' && !s.moonWatched) r *= 3;
-  return r;
-}
-
-export function pps(s) {
-  let t = 0;
-  for (const b of BUILDINGS) if (s.b[b.id]) t += s.b[b.id] * bldRate(s, b.id);
-  return t;
-}
-
-export function clickValue(s) {
-  return (1 + fxSum(s, 'clickAdd')) * fxProduct(s, 'click') + pps(s) * fxSum(s, 'clickPps');
-}
-
-export const sproutRate = (s) => SPROUT.rate * fxProduct(s, 'sprout');
-export const sproutPps = (s) => s.sprouts * sproutRate(s) * clickValue(s) * 0.5;
-
-export function sapRate(s) {
-  let r = 0;
-  for (const b of BUILDINGS) if (b.sap && s.b[b.id]) r += s.b[b.id] * b.sap;
-  return r * fxProduct(s, 'sap');
-}
-
-export const bldCost = (s, id, n = s.b[id]) => Math.ceil(B[id].base * GROWTH ** n);
-export const sproutCost = (s) => Math.ceil(SPROUT.base * SPROUT.growth ** s.sprouts);
-
-export function bldVisible(s, id) {
-  const b = B[id];
-  if (b.needs && !s.up[b.needs]) return false;
-  if (id === 'daisy') return s.up.sight || s.totalPetals >= 15;
-  if (id === 'tulip') return s.b.daisy >= 3 || s.b.tulip > 0;
-  return true;
-}
-
-export function upVisible(s, u) {
-  if (s.up[u.id]) return false;
-  if (u.act > s.act) return false;
-  if (u.heirloom && s.act >= 3) return false;
-  if (u.cur !== 'ash' && s.act >= 3 && !u.heirloom) return false;
-  try { return !!u.req(s); } catch { return false; }
-}
-
-export function canAfford(s, u) {
-  const cur = u.cur;
-  const main = cur === 'petals' ? s.petals : s[cur];
-  if (main < u.cost) return false;
-  if (u.sapCost && s.sap < u.sapCost) return false;
-  return true;
-}
-
-export function buyUpgrade(s, id) {
-  const u = UP[id];
-  if (!u || s.up[id] || !canAfford(s, u)) return false;
-  if (u.cur === 'petals') s.petals -= u.cost; else s[u.cur] -= u.cost;
-  if (u.sapCost) s.sap -= u.sapCost;
-  s.up[id] = true;
-  return true;
-}
-
-export function buyBuilding(s, id, n = 1) {
-  let bought = 0;
-  for (let i = 0; i < n; i++) {
-    const c = bldCost(s, id);
-    if (s.petals < c) break;
-    s.petals -= c; s.b[id]++; bought++;
+export function stat(s, k) {
+  let v = BASE[k];
+  for (const n of NODES) {
+    if (n.stat !== k) continue;
+    const l = lvl(s, n.id); if (!l) continue;
+    if (n.add !== undefined) v += n.add * l; else v *= n.mul ** l;
   }
-  return bought;
-}
-
-export function buySprout(s) {
-  const c = sproutCost(s);
-  if (s.petals < c) return false;
-  s.petals -= c; s.sprouts++;
-  return true;
-}
-
-export function gain(s, p) { s.petals += p; s.totalPetals += p; s.lifetimePetals += p; }
-
-export function click(s) {
-  const v = clickValue(s);
-  gain(s, v); s.clicks++;
+  if (k === 'value' && s.flags?.trunk) v *= 1.5;
   return v;
 }
 
-// One step of time. Returns events for the page to show.
-export function tick(s, dt) {
-  const ev = [];
-  s.runTime += dt; s.playTime += dt;
-  gain(s, (pps(s) + sproutPps(s)) * dt);
-  s.sap += sapRate(s) * dt;
-  if (s.up.compost && s.compostOn && s.sprouts > 0) {
-    s.compostT += dt;
-    if (s.compostT > 40) {
-      s.compostT = 0; s.sprouts--; s.composted++;
-      if (s.act >= 2) s.sap += 15 * fxProduct(s, 'sap');
-      ev.push('composted');
-    }
-  }
-  return ev;
+export const nodeCost = (s, n) => Math.ceil(n.base * n.g ** lvl(s, n.id));
+export function nodeVisible(s, n) {
+  if (n.act > s.act) return false;
+  if (n.cur === 'dreams' && !s.sleeps && !s.dreams) return false;
+  return true;
+}
+export function nodeUnlocked(s, n) {
+  return nodeVisible(s, n) && n.req.every((r) => lvl(s, r) > 0);
+}
+export function canBuy(s, n) {
+  return nodeUnlocked(s, n) && lvl(s, n.id) < n.max && s[n.cur] >= nodeCost(s, n);
+}
+export function buy(s, id) {
+  const n = NODE[id]; if (!canBuy(s, n)) return false;
+  s[n.cur] -= nodeCost(s, n); s.up[id] = lvl(s, id) + 1;
+  return true;
 }
 
-// Replanting: start the season over for seeds.
-export const seedsFor = (s) => Math.floor(3 * (s.totalPetals / 1e8) ** 0.42);
-export const canReplant = (s) => s.flags.replantKnown && s.act === 2 && seedsFor(s) >= 1;
+// How much one piece is worth on a floor.
+export const glimmerValue = (s, floor) => 1.42 ** (floor - 1) * stat(s, 'value');
+export const amberValue = (s, floor) => Math.max(1, Math.round(1.22 ** (floor - 10) * stat(s, 'amberValue')));
+export const pickupsOn = (s, floor) => Math.round((26 + floor * 1.5) * stat(s, 'veins'));
 
-export function replant(s) {
-  const got = seedsFor(s);
-  s.seeds += got; s.seedsTotal += got;
-  const keep = {};
-  for (const id in s.up) {
-    const u = UP[id];
-    if (u.heirloom || id === 'cellar' || id === 'trowel' || id === 'shears') keep[id] = true;
-  }
-  if (has(s, 'keepSenses')) for (const id of ['sight', 'hearing', 'color', 'legs', 'touch']) keep[id] = true;
-  if (has(s, 'keepRooms')) for (const id of ['room_hall', 'room_sunroom', 'room_library', 'moonseed', 'heartseed']) keep[id] = true;
-  s.up = keep;
-  s.petals = 0; s.sap = 0; s.totalPetals = 0; s.runTime = 0; s.clicks = 0;
-  for (const k in s.b) s.b[k] = 0;
-  s.sprouts = has(s, 'startSprouts') ? 10 : 0;
-  s.composted = 0; s.compostT = 0; s.blights = 0;
-  s.replants++;
+export function startFloor(s) {
+  const want = stat(s, 'shortcut') + stat(s, 'dive');
+  return Math.max(1, Math.min(1 + want, s.best - 1, LAST_FLOOR - 1));
+}
+
+// How tough the things down there are.
+export const enemyHp = (floor) => 40 * 1.55 ** Math.max(0, floor - 10);
+
+export function gain(s, g) { s.glimmer += g; s.totalGlimmer += g; s.lifetimeGlimmer += g; }
+
+// Sprites forage on their own: a share of what a piece is worth at your best depth.
+export const idleRate = (s) => stat(s, 'sprites') * 0.03 * glimmerValue(s, Math.max(1, s.best)) * stat(s, 'idle');
+
+export function tick(s, dt) { s.playTime += dt; gain(s, idleRate(s) * dt); }
+
+export function offline(s, secs) {
+  const t = Math.min(secs, 12 * 3600);
+  const g = idleRate(s) * t * 0.5;
+  gain(s, g);
+  return g;
+}
+
+// Sleeping: forget the satchel, keep dreams.
+export const dreamsFor = (s) => s.cycleBest < 6 ? 0 : Math.floor(2 * (s.cycleBest - 5) ** 1.7 * stat(s, 'dreamMult'));
+export function sleep(s) {
+  const got = dreamsFor(s);
+  s.dreams += got; s.dreamsTotal += got;
+  for (const n of NODES) if (n.cur === 'glimmer') delete s.up[n.id];
+  s.glimmer = 0; s.totalGlimmer = 0; s.cycleBest = 0; s.sleeps++;
   return got;
 }
 
-// Time away. Counts half, or more with heirlooms, up to twelve hours.
-export function offline(s, secs) {
-  const t = Math.min(secs, 12 * 3600);
-  const k = 0.5 * fxProduct(s, 'offline');
-  const p = (pps(s) + sproutPps(s) * 0.25) * t * k;
-  const sap = sapRate(s) * t * k;
-  gain(s, p); s.sap += sap;
-  return { petals: p, sap, secs };
-}
-
-export const dmgMult = (s) => fxProduct(s, 'dmg');
-export const rateMult = (s) => fxProduct(s, 'rate');
-export const armour = (s) => fxProduct(s, 'armour');
-export { UPGRADES, BUILDINGS };
+export { NODES, NODE, LAST_FLOOR };

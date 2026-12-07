@@ -1,130 +1,62 @@
-// Everything you can grow and buy. `desc` is how it looks at first; `desc2`
-// is how it reads once you know better.
+// The upgrade tree. Every node can be bought many times (up to max).
+// stat: what it changes. add: added per level. mul: multiplied per level.
+// cur: glimmer (found on every floor), amber (found deeper), dreams (from sleeping).
+// x, y: where it sits on the board (one unit is one node).
 
-export const BUILDINGS = [
-  { id: 'daisy', name: 'Daisy pot', base: 15, prod: 0.3, room: 'nursery',
-    desc: 'A cheerful little daisy. It loves you!',
-    desc2: 'It turns to follow you. All of them do.' },
-  { id: 'tulip', name: 'Tulip bed', base: 110, prod: 2, room: 'nursery',
-    desc: 'A row of tulips, all smiling up at you.',
-    desc2: 'They whisper when the music stops.' },
-  { id: 'rose', name: 'Rose trellis', base: 1200, prod: 12, room: 'hall', needs: 'room_hall',
-    desc: 'Climbing roses. Mind the thorns!',
-    desc2: 'The thorns are longer every morning. They reach for the sprouts.' },
-  { id: 'sun', name: 'Sunflower row', base: 13000, prod: 80, room: 'sunroom', needs: 'room_sunroom',
-    desc: 'Tall and golden, always facing the light.',
-    desc2: 'They stopped facing the lamp. They face you now.' },
-  { id: 'moon', name: 'Moonbloom', base: 150000, prod: 520, room: 'sunroom', needs: 'moonseed',
-    desc: 'Shy! Grows three times as fast while nobody is looking at it.',
-    desc2: 'When you look away you can hear it opening.' },
-  { id: 'heart', name: 'Heartbloom', base: 2.2e6, prod: 3600, sap: 0.06, room: 'cellar', needs: 'heartseed',
-    desc: 'Warm to the touch. It has a pulse. Makes sap.',
-    desc2: 'Warm to the touch. It has a pulse. Makes sap.' },
-  { id: 'mother', name: 'Motherroot', base: 4e7, prod: 30000, sap: 0.6, room: 'cellar', needs: 'motherseed',
-    desc: 'She is so proud of you.',
-    desc2: 'She is so proud of you.' },
-];
-export const B = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
-export const GROWTH = 1.15;
-export const SPROUT = { base: 40, growth: 1.22, rate: 0.5 }; // clicks per second each
+const N = [];
+const node = (o) => N.push({ cur: 'glimmer', act: 1, max: 1, g: 2, req: [], ...o });
 
-// Upgrades. cur: petals (default) | sap | seeds | ash. act: earliest act it shows in.
-// fx keys: sense, room, click, clickAdd, clickPps, bld:[id,mult], all, sprout,
-// sap, offline, flag, dmg, rate, range, armour
-const U = [];
-const up = (o) => U.push({ cur: 'petals', act: 1, ...o });
+// ---- the satchel (glimmer)
+node({ id: 'oil', name: 'Bigger lantern', stat: 'oil', add: 6, base: 10, g: 1.5, max: 25, x: 0, y: 0, desc: 'Your lantern holds more oil. +6 seconds.' });
+node({ id: 'pockets', name: 'Deep pockets', stat: 'value', mul: 1.3, base: 30, g: 1.6, max: 25, x: 0, y: -1, req: ['oil'], desc: 'Glimmer is worth 30% more.' });
+node({ id: 'boots', name: 'Moss boots', stat: 'speed', mul: 1.07, base: 25, g: 1.68, max: 12, x: -1, y: -1, req: ['oil'], desc: 'Walk 7% faster.' });
+node({ id: 'wick', name: 'Long wick', stat: 'radius', add: 0.5, base: 35, g: 1.75, max: 10, x: 1, y: -1, req: ['oil'], desc: 'Your lantern shines further.' });
+node({ id: 'magnet', name: 'Sticky fingers', stat: 'magnet', add: 0.4, base: 70, g: 1.7, max: 10, x: -2, y: -2, req: ['boots'], desc: 'Pick up glimmer from further away.' });
+node({ id: 'veins', name: 'Rich veins', stat: 'veins', mul: 1.12, base: 140, g: 1.75, max: 15, x: 0, y: -2, req: ['pockets'], desc: '12% more glimmer on every floor.' });
+node({ id: 'keep', name: 'Sturdy satchel', stat: 'keep', add: 0.1, base: 120, g: 1.9, max: 5, x: 2, y: -2, req: ['wick'], desc: 'Keep 10% more when your light goes out.' });
+node({ id: 'map', name: 'Pencil map', stat: 'map', add: 1, base: 400, x: -1, y: -3, req: ['magnet'], desc: 'Draws a map of each floor as you walk it.' });
+node({ id: 'shortcut', name: 'Knotted rope', stat: 'shortcut', add: 1, base: 300, g: 1.85, max: 25, x: 0, y: -3, req: ['veins'], desc: 'Start each trip one floor deeper (never past where you have been).' });
+node({ id: 'compass', name: 'Down-compass', stat: 'compass', add: 1, base: 900, x: 1, y: -3, req: ['keep'], desc: 'A needle that always points to the way down.' });
+node({ id: 'sprites', name: 'Moss sprite', stat: 'sprites', add: 1, base: 220, g: 1.33, max: 60, x: -2, y: -4, req: ['map'], desc: 'A little helper who forages while you rest, even when the game is closed.' });
+node({ id: 'lens', name: 'Jeweller\'s lens', stat: 'value', mul: 2, base: 4000, g: 4, max: 10, x: 0, y: -4, req: ['shortcut'], desc: 'Glimmer is worth double.' });
+node({ id: 'flares', name: 'Flares', stat: 'flares', add: 1, base: 1200, g: 2.6, max: 5, x: 2, y: -4, req: ['compass'], desc: 'One more flare each trip. Press F to light one.' });
+node({ id: 'choir', name: 'Sprite songs', stat: 'idle', mul: 2, base: 6000, g: 3, max: 10, x: -3, y: -5, req: ['sprites'], desc: 'Sprites forage twice as fast.' });
+node({ id: 'jar', name: 'Oil jar', stat: 'oil', add: 20, base: 20000, g: 2.3, max: 10, x: -1, y: -5, req: ['sprites', 'lens'], desc: '+20 seconds of oil.' });
+node({ id: 'deeplens', name: 'Second lens', stat: 'value', mul: 3, base: 3e6, g: 6, max: 8, x: 1, y: -5, req: ['lens'], act: 2, desc: 'Glimmer is worth triple.' });
 
-// --- senses: you start with none of them
-up({ id: 'sight', name: 'Open your eyes', cost: 10, fx: { sense: 'sight' }, desc: 'See where you are.', req: (s) => s.totalPetals >= 5 });
-up({ id: 'hearing', name: 'Listen', cost: 35, fx: { sense: 'hearing' }, desc: 'Hear the greenhouse. It has music!', req: (s) => s.up.sight });
-up({ id: 'color', name: 'Morning light', cost: 90, fx: { sense: 'color' }, desc: 'Let the colour in.', req: (s) => s.up.hearing });
-up({ id: 'legs', name: 'Stand up', cost: 220, fx: { sense: 'legs' }, desc: 'Get up and look around. (WASD to walk)', req: (s) => s.up.color && s.b.daisy >= 2 });
-up({ id: 'touch', name: 'Green thumb', cost: 600, fx: { sense: 'touch', clickAdd: 1 }, desc: 'Water any flower by clicking it. +1 per click.', req: (s) => s.up.legs });
+// ---- the hatchet (amber, later)
+const am = (o) => node({ cur: 'amber', act: 2, ...o });
+am({ id: 'burn', name: 'Hot wick', stat: 'burn', add: 6, base: 4, g: 1.45, max: 25, x: 4, y: 0, desc: 'Your lantern burns whatever stands in its light.' });
+am({ id: 'hide', name: 'Thick coat', stat: 'hp', add: 25, base: 8, g: 1.45, max: 20, x: 4, y: -1, req: ['burn'], desc: '+25 health.' });
+am({ id: 'hatchet', name: 'Nan\'s hatchet', stat: 'hatchet', add: 1, base: 12, x: 5, y: -1, req: ['burn'], desc: 'Left click to swing.' });
+am({ id: 'amberEye', name: 'Amber eye', stat: 'amberValue', mul: 1.3, base: 25, g: 1.75, max: 15, x: 6, y: -1, req: ['burn'], desc: 'Amber is worth 30% more.' });
+am({ id: 'regen', name: 'Warm soup', stat: 'regen', add: 1.5, base: 35, g: 1.7, max: 10, x: 4, y: -2, req: ['hide'], desc: 'Heal 1.5 health a second.' });
+am({ id: 'edge', name: 'Whetstone', stat: 'dmg', mul: 1.25, base: 18, g: 1.6, max: 25, x: 5, y: -2, req: ['hatchet'], desc: 'Everything you do hurts 25% more.' });
+am({ id: 'flaregun', name: 'Flare gun', stat: 'flaregun', add: 1, base: 120, x: 6, y: -2, req: ['hatchet'], desc: 'Right click to fire. It bursts.' });
+am({ id: 'bark', name: 'Bark skin', stat: 'armour', mul: 0.85, base: 140, g: 1.8, max: 10, x: 4, y: -3, req: ['regen'], desc: 'Take 15% less damage.' });
+am({ id: 'fireflies', name: 'Fireflies', stat: 'fireflies', add: 1, base: 180, g: 1.8, max: 12, x: 5, y: -3, req: ['edge'], desc: 'A firefly circles you and bites what comes close.' });
+am({ id: 'thirst', name: 'Thirsty lantern', stat: 'thirst', add: 2, base: 300, g: 2, max: 5, x: 6, y: -3, req: ['flaregun'], desc: 'Every kill refills 2 seconds of oil.' });
+am({ id: 'wildfire', name: 'Wildfire', stat: 'burnR', mul: 1.15, base: 1500, g: 2, max: 10, x: 5, y: -4, req: ['fireflies'], act: 3, desc: 'Your light burns further.' });
+am({ id: 'slaughter', name: 'Butcher\'s hands', stat: 'dmg', mul: 2, base: 4000, g: 2.4, max: 6, x: 6, y: -4, req: ['thirst'], act: 3, desc: 'Damage ×2.' });
+am({ id: 'end', name: 'Go down to her', stat: 'final', add: 1, base: 400000, x: 5, y: -5, req: ['wildfire', 'slaughter'], act: 3, desc: 'The last floor. She is waiting under the cottage.' });
 
-// --- rooms
-up({ id: 'room_hall', name: 'The Long Hall', cost: 7000, fx: { room: 'hall' }, desc: 'A key on a ribbon. Room for roses!', req: (s) => s.up.legs && s.b.tulip >= 5 });
-up({ id: 'room_sunroom', name: 'The Sun Room', cost: 180000, fx: { room: 'sunroom' }, desc: 'A glass dome and a big warm lamp.', req: (s) => s.up.room_hall && s.b.rose >= 5 });
-up({ id: 'room_library', name: 'The Seed Library', cost: 900000, fx: { room: 'library' }, desc: 'Books about flowers. And letters from the last gardener!', req: (s) => s.up.room_sunroom });
-up({ id: 'moonseed', name: 'A shy seed', cost: 4e6, fx: {}, desc: 'Found behind the library shelf. Unlocks Moonbloom.', req: (s) => s.up.room_library && s.b.sun >= 5 });
+// ---- dreams (from sleeping; never lost)
+const dr = (o) => node({ cur: 'dreams', ...o });
+dr({ id: 'd_glow', name: 'Golden dreams', stat: 'value', mul: 1.4, base: 1, g: 1.55, max: 25, x: -4, y: 0, desc: 'Glimmer is worth 50% more, forever.' });
+dr({ id: 'd_oil', name: 'Long sleep', stat: 'oil', add: 10, base: 2, g: 1.6, max: 10, x: -4, y: -1, req: ['d_glow'], desc: '+10 seconds of oil, forever.' });
+dr({ id: 'd_keep', name: 'Dream pockets', stat: 'keep', add: 0.1, base: 4, g: 2, max: 3, x: -4, y: -2, req: ['d_oil'], desc: 'Keep 10% more when the light goes out, forever.' });
+dr({ id: 'd_sprite', name: 'Sprites remember', stat: 'idle', mul: 2, base: 3, g: 1.8, max: 10, x: -5, y: -1, req: ['d_glow'], desc: 'Sprites forage twice as fast, forever.' });
+dr({ id: 'd_dive', name: 'Falling dream', stat: 'dive', add: 2, base: 5, g: 1.7, max: 10, x: -5, y: -2, req: ['d_sprite'], desc: 'Knotted rope reaches 2 floors further, for free, forever.' });
+dr({ id: 'd_dream', name: 'Lucid', stat: 'dreamMult', mul: 1.2, base: 8, g: 1.8, max: 12, x: -5, y: -3, req: ['d_dive'], desc: 'Sleeping gives 25% more dreams.' });
+dr({ id: 'd_amber', name: 'Amber dreams', stat: 'amberValue', mul: 2, base: 10, g: 2.2, max: 6, x: -6, y: -2, req: ['d_sprite'], act: 2, desc: 'Amber is worth double, forever.' });
 
-// --- watering
-const can = [[100, 2, 'Bigger watering can'], [1000, 2, 'Copper watering can'], [12000, 2, 'Rose-head spout'], [150000, 3, 'Sprinkler hat'], [3e6, 3, 'Rain cloud (small)'], [8e7, 4, 'Rain cloud (large)'], [3e9, 5, 'Monsoon']];
-can.forEach(([cost, m, name], i) => up({ id: 'can' + i, name, cost, fx: { click: m }, desc: `Watering gives ×${m}.`, req: (s) => s.clicks >= [20, 60, 150, 400, 900, 1600, 2500][i] || (i > 1 && s.up['can' + (i - 1)]) }));
-up({ id: 'warm1', name: 'Warm hands', cost: 40000, fx: { clickPps: 0.01 }, desc: 'Each watering also gives 1% of your petals per second.', req: (s) => s.up.can2 });
-up({ id: 'warm2', name: 'Warmer hands', cost: 2e6, fx: { clickPps: 0.02 }, desc: 'Another 2% of petals per second per watering.', req: (s) => s.up.warm1 && s.b.sun >= 10 });
-up({ id: 'warm3', name: 'Hot hands', cost: 2e8, sapCost: 50, fx: { clickPps: 0.04 }, desc: 'Another 4%. Your hands are always warm now.', req: (s) => s.up.warm2 && s.act >= 2 });
+export const NODES = N;
+export const NODE = Object.fromEntries(N.map((n) => [n.id, n]));
 
-// --- building multipliers at 10 / 25 / 50 owned
-const tiers = [[10, 2], [25, 2], [50, 3], [100, 4]];
-for (const b of ['daisy', 'tulip', 'rose', 'sun', 'moon', 'heart', 'mother']) {
-  const names = {
-    daisy: ['Plant food', 'Daisy chains', 'Daisy choir', 'Daisy hive'],
-    tulip: ['Tulip stakes', 'Bulb sorting', 'Tulip parade', 'Tulip mania'],
-    rose: ['Rose pruning', 'Rose arches', 'Rose maze', 'Rose cathedral'],
-    sun: ['Sun lamps', 'Sun tracking', 'Second sun', 'Sun worship'],
-    moon: ['Blindfolds', 'Night curtains', 'Moonless nights', 'Eyes closed'],
-    heart: ['Arteries', 'Two hearts', 'Heart choir', 'Heart of hearts'],
-    mother: ['Taproot', 'Deeper', 'Deeper still', 'All the way down'],
-  }[b];
-  const base = { daisy: 15, tulip: 110, rose: 1200, sun: 13000, moon: 150000, heart: 2.2e6, mother: 4e7 }[b];
-  tiers.forEach(([n, m], i) => up({
-    id: `${b}_x${i}`, name: names[i], cost: base * n * 6 * (i + 1) ** 2, fx: { bld: [b, m] }, act: b === 'heart' || b === 'mother' ? 2 : 1,
-    desc: `${names[i] === 'Eyes closed' ? 'You stop looking. ' : ''}Your ${b === 'mother' ? 'Motherroots' : b + 's'} grow ×${m} faster.`,
-    req: (s) => s.b[b] >= n,
-  }));
-}
+export const BASE = {
+  oil: 30, radius: 3.4, speed: 3.6, value: 1, magnet: 1, keep: 0.4, veins: 1, shortcut: 0, sprites: 0,
+  flares: 0, idle: 1, map: 0, compass: 0, burn: 0, burnR: 1, hp: 100, hatchet: 0, flaregun: 0, dmg: 1,
+  armour: 1, regen: 0, fireflies: 0, thirst: 0, amberValue: 1, dive: 0, dreamMult: 1, final: 0,
+};
 
-// --- sprouts
-up({ id: 'sprout0', name: 'Sprout snacks', cost: 600, fx: { sprout: 2 }, desc: 'Happy sprouts work twice as fast!', req: (s) => s.sprouts >= 3 });
-up({ id: 'sprout1', name: 'Tiny watering cans', cost: 15000, fx: { sprout: 2 }, desc: 'Sprouts work twice as fast again.', req: (s) => s.sprouts >= 10 });
-up({ id: 'sprout2', name: 'Sprout songs', cost: 500000, fx: { sprout: 3 }, desc: 'They sing while they work. ×3.', req: (s) => s.sprouts >= 20 });
-up({ id: 'sprout3', name: 'Sprout names', cost: 4e7, fx: { sprout: 4 }, desc: 'They told you their names. You wish they hadn\'t. ×4.', act: 2, req: (s) => s.sprouts >= 25 });
-
-// --- the soil
-up({ id: 'compost', name: 'Rich compost', cost: 6e7, fx: { flag: 'compost' }, desc: 'Sprouts love to help! Now and then one will help the soil. :)', req: (s) => s.b.moon >= 8 && s.act === 1 });
-
-// --- act two: sap and grafts
-up({ id: 'cellar', name: 'The cellar', cost: 0, sapCost: 0, fx: { room: 'cellar' }, act: 2, desc: 'The hatch in the nursery floor. It is open now.', req: (s) => s.act >= 2 });
-up({ id: 'heartseed', name: 'A warm seed', cost: 1.5e6, sapCost: 5, fx: {}, act: 2, desc: 'It beats in your hand. Unlocks Heartbloom.', req: (s) => s.up.cellar });
-up({ id: 'trowel', name: 'Trowel', cost: 1e6, fx: { flag: 'trowel' }, act: 2, desc: 'For weeding. Click weeds to hit them.', req: (s) => s.flags.weedSeen });
-up({ id: 'graft_teeth', name: 'Graft: teeth', cost: 5e6, sapCost: 20, fx: { click: 5 }, act: 2, desc: 'The daisies bite down when you water them. Watering ×5.', req: (s) => s.sap >= 5 || s.up.graft_teeth });
-up({ id: 'graft_veins', name: 'Graft: veins', cost: 2e7, sapCost: 60, fx: { all: 3 }, act: 2, desc: 'Everything is connected now. All flowers ×3.', req: (s) => s.up.graft_teeth });
-up({ id: 'graft_eyes', name: 'Graft: eyes', cost: 6e7, sapCost: 150, fx: { flag: 'eyes' }, act: 2, desc: 'The flowers watch for rot and point it out. Rot spreads half as fast.', req: (s) => s.up.graft_veins });
-up({ id: 'graft_tongues', name: 'Graft: tongues', cost: 2e8, sapCost: 400, fx: { sap: 3 }, act: 2, desc: 'They lick the sap from the roots. Sap ×3.', req: (s) => s.up.graft_eyes });
-up({ id: 'motherseed', name: 'Her seed', cost: 6e8, sapCost: 900, fx: {}, act: 2, desc: 'She wants to be closer to you. Unlocks Motherroot.', req: (s) => s.b.heart >= 10 });
-up({ id: 'graft_spine', name: 'Graft: spine', cost: 3e9, sapCost: 3000, fx: { all: 4 }, act: 2, desc: 'They stand up straighter. So do the sprouts. All flowers ×4.', req: (s) => s.up.graft_tongues && s.b.mother >= 3 });
-up({ id: 'shears', name: 'Garden shears', cost: 2e9, sapCost: 2500, fx: { flag: 'shears' }, act: 2, desc: 'Sharp enough for anything. Hit harder, and hit further.', req: (s) => s.flags.libraryOpen });
-up({ id: 'breakglass', name: 'Break the glass', cost: 6e9, sapCost: 5000, fx: { flag: 'breakglass' }, act: 2, desc: 'There is no door. There never was.', req: (s) => s.up.shears && s.replants >= 2 });
-
-// --- heirlooms: bought with seeds, kept when you replant
-const hl = (o) => up({ cur: 'seeds', act: 2, heirloom: true, ...o });
-hl({ id: 'h_remember', name: 'Remember the light', cost: 1, fx: { flag: 'keepSenses' }, desc: 'Wake up with all your senses.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_sprouts', name: 'Old friends', cost: 2, fx: { flag: 'startSprouts' }, desc: 'Wake up with 10 sprouts.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_keys', name: 'Spare keys', cost: 3, fx: { flag: 'keepRooms' }, desc: 'Keep every room unlocked.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_offline', name: 'Deep roots', cost: 4, fx: { offline: 2 }, desc: 'Time away counts double.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_hands', name: 'Muscle memory', cost: 6, fx: { click: 3 }, desc: 'Watering ×3, forever.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_sap', name: 'Old blood', cost: 10, fx: { sap: 2 }, desc: 'Sap ×2, forever.', req: (s) => s.replants >= 1 });
-hl({ id: 'h_all', name: 'Perennial', cost: 25, fx: { all: 3 }, desc: 'All flowers ×3, forever.', req: (s) => s.replants >= 2 });
-hl({ id: 'h_all2', name: 'Evergreen', cost: 80, fx: { all: 5 }, desc: 'All flowers ×5, forever.', req: (s) => s.replants >= 3 });
-
-// --- act three: ash, bought from what you burn
-const ash = (o) => up({ cur: 'ash', act: 3, ...o });
-ash({ id: 'burner', name: 'Weed burner', cost: 30, fx: { flag: 'burner' }, desc: 'A gas torch for the garden. Hold the mouse button.', req: (s) => s.act >= 3 });
-ash({ id: 'dmg0', name: 'Whetstone', cost: 20, fx: { dmg: 2 }, desc: 'Everything you hold hits ×2.', req: (s) => s.act >= 3 });
-ash({ id: 'dmg1', name: 'Serrated edge', cost: 120, fx: { dmg: 3 }, desc: 'Damage ×3.', req: (s) => s.up.dmg0 });
-ash({ id: 'dmg2', name: 'Hotter gas', cost: 600, fx: { dmg: 4 }, desc: 'Damage ×4.', req: (s) => s.up.dmg1 && s.up.burner });
-ash({ id: 'dmg3', name: 'White flame', cost: 4000, fx: { dmg: 6 }, desc: 'Damage ×6.', req: (s) => s.up.dmg2 });
-ash({ id: 'dmg4', name: 'Sunfire', cost: 30000, fx: { dmg: 10 }, desc: 'Damage ×10. You are the lamp now.', req: (s) => s.up.dmg3 });
-ash({ id: 'armour0', name: 'Gardening gloves', cost: 40, fx: { armour: 0.7 }, desc: 'Take 30% less damage.', req: (s) => s.act >= 3 });
-ash({ id: 'armour1', name: 'Bark skin', cost: 900, fx: { armour: 0.5 }, desc: 'Take half damage.', req: (s) => s.up.armour0 });
-ash({ id: 'armour2', name: 'Thorn coat', cost: 9000, fx: { armour: 0.4, flag: 'thorns' }, desc: 'Take far less damage, and things that touch you bleed.', req: (s) => s.up.armour1 });
-ash({ id: 'seedgun', name: 'Seed spitter', cost: 300, fx: { flag: 'seedgun' }, desc: 'Right click spits seeds that burst into thorns.', req: (s) => s.up.burner });
-ash({ id: 'rate0', name: 'Quick hands', cost: 250, fx: { rate: 1.6 }, desc: 'Attack 60% faster.', req: (s) => s.up.dmg0 });
-ash({ id: 'rate1', name: 'Quicker hands', cost: 5000, fx: { rate: 1.8 }, desc: 'Attack faster still.', req: (s) => s.up.rate0 });
-ash({ id: 'army0', name: 'The sprouts remember', cost: 500, fx: { flag: 'army' }, desc: 'Your sprouts fight beside you.', req: (s) => s.up.seedgun });
-ash({ id: 'army1', name: 'They remember everything', cost: 12000, fx: { flag: 'army2' }, desc: 'Your sprouts fight much harder.', req: (s) => s.up.army0 });
-ash({ id: 'heal', name: 'Photosynthesis', cost: 1500, fx: { flag: 'regen' }, desc: 'Heal while standing in light.', req: (s) => s.up.armour0 });
-ash({ id: 'final', name: 'Go to her', cost: 60000, fx: { flag: 'final' }, desc: 'The heart of the garden. She is waiting.', req: (s) => s.up.dmg4 || s.kills >= 400 });
-
-export const UPGRADES = U;
-export const UP = Object.fromEntries(U.map((u) => [u.id, u]));
+export const LAST_FLOOR = 30;

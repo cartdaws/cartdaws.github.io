@@ -1,20 +1,21 @@
-// Bloomhaven: wires the economy, the page, the world and the story together.
+// Mossbottom: the cottage, the trips downstairs, the board, and the story.
 import './style.css';
 import * as E from './econ.js';
-import { BUILDINGS, B, UP, UPGRADES } from './data.js';
+import { NODES, NODE, LAST_FLOOR } from './data.js';
 import * as S from './story.js';
 import { fmt, clock } from './num.js';
 import { Input } from './input.js';
 import { World } from './world.js';
 import { Audio } from './audio.js';
-import { Combat } from './combat.js';
+import { Hush } from './enemies.js';
+import { genFloor, toCell, toWorld } from './dungeon.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- saving
-const KEY = 'bloomhaven-save', PREFS = 'bloomhaven-prefs';
+const KEY = 'mossbottom-save', PREFS = 'mossbottom-prefs';
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -22,581 +23,519 @@ const store = {
 };
 function load() {
   const base = E.newState();
-  try {
-    const raw = store.get(KEY); if (!raw) return base;
-    const d = JSON.parse(raw);
-    return { ...base, ...d, b: { ...base.b, ...d.b }, up: d.up || {}, flags: d.flags || {}, notes: d.notes || {}, seen: d.seen || {} };
-  } catch { return base; }
+  try { const d = JSON.parse(store.get(KEY)); if (!d) return base; return { ...base, ...d, up: d.up || {}, flags: d.flags || {}, notes: d.notes || {}, seen: d.seen || {} }; } catch { return base; }
 }
 let s = load();
-const prefs = (() => { try { return { sens: 1, vol: 0.9, quality: 'high', ...JSON.parse(store.get(PREFS) || '{}') }; } catch { return { sens: 1, vol: 0.9, quality: 'high' }; } })();
+const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
 const savePrefs = () => store.set(PREFS, JSON.stringify(prefs));
 let saveBlocked = false;
 function save() {
   if (saveBlocked) return;
   s.lastSeen = Date.now();
-  if (world) { const p = world.player; s.flags.pos = [p.x, p.z, p.yaw, p.inCellar ? 1 : 0]; }
+  // leaving mid-trip counts as the lantern going out
+  if (trip && !trip.over) s.flags.pending = { g: trip.glimmer * keepFrac('blackout'), a: trip.amber * keepFrac('blackout') };
+  else delete s.flags.pending;
   const ok = store.set(KEY, JSON.stringify(s));
-  const t = clock();
-  $('savetxt').textContent = !ok ? 'Could not save here' : s.act === 1 ? `Mother remembers · ${t}` : s.act === 2 ? 'She remembers.' : `${t}`;
+  $('savetxt').textContent = ok ? `Last saved ${clock()}.` : 'This browser won\'t let it save.';
 }
 
-// ---------------------------------------------------------------- page helpers
+// ---------------------------------------------------------------- little page helpers
 function log(text, cls = '', ttl = 9) {
-  const el = $('log'); const p = document.createElement('p');
+  const el = $('log'), p = document.createElement('p');
   p.textContent = text; if (cls) p.className = cls; el.appendChild(p);
-  while (el.children.length > 6) el.firstChild.remove();
-  setTimeout(() => p.classList.add('fade'), ttl * 1000);
-  setTimeout(() => p.remove(), ttl * 1000 + 1600);
+  while (el.children.length > 5) el.firstChild.remove();
+  setTimeout(() => p.classList.add('fade'), ttl * 1000); setTimeout(() => p.remove(), ttl * 1000 + 1600);
 }
 let hintT = 0;
 function hint(text, sec = 3) { const h = $('hint'); h.textContent = text; h.classList.add('show'); hintT = sec; }
-function floatText(text, x, y) {
-  const f = document.createElement('div'); f.className = 'float'; f.textContent = text;
-  f.style.left = x + 'px'; f.style.top = y + 'px'; document.body.appendChild(f);
-  setTimeout(() => f.remove(), 1000);
-}
-function flash(op = 1, ms = 600) { const f = $('flash'); f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(() => { f.style.transition = `opacity ${ms}ms`; f.style.opacity = 0; }); }
-function journal(key) { const j = (s.flags.journal ||= []); if (!j.includes(key)) { j.push(key); jdirty = true; } }
-function mother(k, extra = '') {
-  if (s.seen['m:' + k]) return;
-  s.seen['m:' + k] = 1; journal('m:' + k);
-  if (extra) s.flags['mx_' + k] = extra;
-  log(S.MOTHER[k] + extra, 'mother', 14); audio.page();
-}
-const modalOpen = () => [...document.querySelectorAll('.modal')].some((m) => !m.hidden);
+function flash(op = 1, ms = 600) { const f = $('flash'); f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = `opacity ${ms}ms`; f.style.opacity = 0; })); }
+const modalOpen = () => [...document.querySelectorAll('.modal')].some((m) => !m.hidden) || !$('board').hidden || !$('ending').hidden;
 function openModal(id) { $(id).hidden = false; input.releaseLock(); }
 for (const m of document.querySelectorAll('.modal')) for (const c of m.querySelectorAll('.close')) c.addEventListener('click', () => { m.hidden = true; audio.page(); });
-function paper(text) { $('papertext').textContent = text; openModal('paper'); audio.page(); }
+function paper(text, scrawl = false) { $('papertext').textContent = S.fill(text); $('paper').querySelector('.sheet').classList.toggle('scrawl', scrawl); openModal('paper'); audio.page(); }
 function confirmBox(text, yes) { $('confirmtext').textContent = text; $('confirmyes').onclick = () => { $('confirm').hidden = true; yes(); }; openModal('confirm'); }
 
 // ---------------------------------------------------------------- the world
 const audio = new Audio(); audio.setVolume(prefs.vol);
 const input = new Input($('view'), $('touch'));
-let world = null, combat = null, busy = false, night = false;
+input.ignore += ', #board, #settingsbtn, #log';
+let world = null;
 try { world = new World($('view'), prefs.quality); } catch (e) { console.error(e); }
+const hush = world ? new Hush(world, audio) : null;
 addEventListener('resize', () => world?.resize());
-
-function breakNorthWall() {
-  for (const c of world.sunroom.children) if (Math.abs(c.position.z + 45) < 0.25 && c.position.y < 4) c.visible = false;
-  world.blockers = world.blockers.filter((b) => b.z0 !== -43.4);
-  world.block(-8, -43.4, -1.4, -42.6); world.block(1.4, -43.4, 8, -42.6);
-  world.open.arena = true;
-}
-function startCombat() {
-  if (combat) return;
-  combat = new Combat(world, audio, {
-    onKill(ash) { s.ash += ash; s.kills++; },
-    onWave(w) { s.wave = Math.max(s.wave, w); hint(`Wave ${w}`, 2.5); if (w % 3 === 0) log(S.MOTHER3[(w / 3 - 1) % S.MOTHER3.length], 'mother', 8); },
-    onDeath() { const lost = Math.floor(s.ash * 0.2); s.ash -= lost; audio.sting(); flash(0.8, 1500); log(`You wake up in the Sun Room. The garden kept ${fmt(lost)} ash.`, 'bad', 10); },
-    onBossDead() { ending(); },
-  });
-  combat.build();
-}
-
-// Make the world match the save.
-function applyWorld() {
-  body.classList.toggle('act1', s.act === 1); body.classList.toggle('act2', s.act === 2); body.classList.toggle('act3', s.act >= 3);
-  for (const k of ['sight', 'hearing', 'color', 'legs', 'touch']) body.classList.toggle(k, !!s.up[k]);
-  body.classList.toggle('blind', !s.up.sight);
-  if (!world) return;
-  world.setAct(s.act); audio.setAct(s.act);
-  for (const [up, room] of [['room_hall', 'hall'], ['room_sunroom', 'sunroom'], ['room_library', 'library'], ['cellar', 'cellar']]) if (s.up[up] && !world.open[room]) world.openRoom(room);
-  world.bin.visible = !!s.up.compost || s.composted > 0;
-  world.player.seated = !s.up.legs;
-  if (s.act >= 3) { breakNorthWall(); startCombat(); $('hp').hidden = false; }
-  const pos = s.flags.pos;
-  if (pos && s.up.legs) { world.player.x = pos[0]; world.player.z = pos[1]; world.player.yaw = pos[2]; if (pos[3] && world.open.cellar) world.goCellar(true), world.player.x = pos[0], world.player.z = pos[1]; }
-  if (!world.walkable(world.player.x, world.player.z)) { world.player.x = 0; world.player.z = 1.5; if (world.player.inCellar) world.goCellar(false); }
-  setNight(isNight());
-  for (const k in s.notes) if (world.notes?.[k]) world.notes[k].material = world.notes[k].material; // notes stay where they are
-}
 const isNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
-function setNight(n) { night = n; world?.setNight(n); }
+let night = isNight();
 
-// ---------------------------------------------------------------- senses and rooms
-function applyUpgrade(id) {
-  const u = UP[id]; const f = u.fx;
-  if (f.sense) {
-    body.classList.add(f.sense);
-    if (f.sense === 'sight') reveal();
-    else log(S.SENSE[f.sense], '', 8);
-    if (f.sense === 'hearing') { audio.init(); audio.enable(); }
-    if (f.sense === 'legs') { world.player.seated = false; hint('WASD to walk · drag or click to look around', 6); }
-    if (f.sense === 'touch') hint('Click any flower to water it', 4);
-  }
-  if (f.room) {
-    world?.openRoom(f.room); log(S.ROOM[f.room], '', 10);
-    if (S.MOTHER[f.room]) setTimeout(() => mother(f.room), 2500);
-    if (f.room === 'cellar') hint('The hatch is open', 3);
-  }
-  if (id === 'compost') { world.bin.visible = true; mother('compost'); $('compostctl').hidden = false; }
-  if (id === 'trowel') mother('trowel');
-  if (id === 'shears') mother('shears');
-  if (id === 'breakglass') crash2();
-  if (id === 'final' && combat) { combat.startBoss(); log(S.BOSS, 'bad', 14); }
-  if (id === 'moonseed') hint('Moonblooms grow faster when nobody is looking at them', 5);
+// ---------------------------------------------------------------- Nan's letters
+function letter(key) { const L = (s.flags.letters ||= []); if (!L.includes(key)) { L.push(key); s.flags.unread = true; if (performance.now() - (letter.t || -1e9) > 5000) { letter.t = performance.now(); log('There\'s a new letter on the table.', 'nan', 7); } } }
+function currentLetter() {
+  if (s.act >= 3) return { text: S.NAN3[Math.min((s.flags.letters3 || 0), S.NAN3.length - 1)], scrawl: true };
+  if (s.act === 2) return { text: S.NAN2[Math.min(s.flags.nan2 || 0, S.NAN2.length - 1)], scrawl: true };
+  const L = s.flags.letters || ['hello'];
+  return { text: S.NAN[L[L.length - 1]], scrawl: false };
+}
+function storyChecks() {
+  if (s.act !== 1) return;
+  if (s.trips >= 1) letter('first');
+  if (s.flags.metHush) letter('hush');
+  if (E.lvl(s, 'sprites') > 0) letter('sprites');
+  if (s.best >= 5) letter('deep');
+  if (s.sleeps >= 1) letter('sleep');
+  if (s.best >= 8) letter('eight');
+  if (s.flags.trunk) letter('trunk');
 }
 
-// ---------------------------------------------------------------- the dark
-let darkTimers = [];
-function darkLines(lines, then, gap = 1700) {
-  const dl = $('darklog'); dl.innerHTML = '';
-  darkTimers.forEach(clearTimeout); darkTimers = [];
-  lines.forEach((line, i) => darkTimers.push(setTimeout(() => { const p = document.createElement('p'); p.textContent = line; dl.appendChild(p); }, 600 + i * gap)));
-  darkTimers.push(setTimeout(then, 600 + lines.length * gap));
+// ---------------------------------------------------------------- trips downstairs
+let trip = null;
+function keepFrac(why) {
+  const k = Math.min(1, E.stat(s, 'keep'));
+  if (why === 'rope') return 1;
+  if (why === 'caught') return s.act === 1 ? k * 0.5 : k;
+  return k;
 }
-function darkButton(text, onClick) {
-  const b = document.createElement('button'); b.className = 'big upg'; b.textContent = text;
-  b.onclick = () => { b.remove(); onClick(); }; $('dark').appendChild(b); return b;
-}
-let sightBtn = null;
-function startDark(lines) {
-  body.classList.remove('sight'); body.classList.add('blind');
-  $('panel').hidden = true; $('hud').hidden = true;
-  darkLines(lines, () => { $('bigwater').hidden = false; maybeSight(); });
-}
-$('bigwater').addEventListener('click', () => {
+function startTrip(floor) {
+  if (!world) return;
   audio.init();
-  E.click(s); audio.water();
-  const said = S.DARK[s.clicks]; if (said) { const p = document.createElement('p'); p.textContent = said; $('darklog').appendChild(p); }
-  $('darkcount').textContent = `${fmt(s.petals)} petal${Math.floor(s.petals) === 1 ? '' : 's'}`;
-  maybeSight();
-});
-function maybeSight() {
-  if (s.totalPetals >= 5 && !sightBtn && !s.up.sight) {
-    sightBtn = darkButton(`${UP.sight.name} (${UP.sight.cost} petals)`, () => {
-      if (E.buyUpgrade(s, 'sight')) { audio.buy(); applyUpgrade('sight'); save(); } else { sightBtn = null; maybeSight(); }
-    });
+  const final = floor >= LAST_FLOOR;
+  trip = {
+    floor, oilMax: E.stat(s, 'oil') * (final ? 3 : 1), glimmer: 0, amber: 0, flares: E.stat(s, 'flares'),
+    flareT: 0, hp: E.stat(s, 'hp'), hpMax: E.stat(s, 'hp'), combo: 0, comboT: 0, dark: 0, atk: 0, alt: 0, over: false, visited: new Set(), hurtT: 0,
+  };
+  trip.oil = trip.oilMax;
+  body.classList.add('trip');
+  audio.setMode('floor');
+  enterFloor(floor);
+}
+function enterFloor(floor) {
+  trip.floor = floor;
+  const boss = floor >= LAST_FLOOR;
+  const L = genFloor(floor, (Date.now() ^ (floor * 7919)) >>> 0, {
+    pickups: E.pickupsOn(s, floor), amber: floor >= 10 ? 6 : 0, braziers: !boss && floor % 5 === 0 ? 3 : 0,
+    note: S.NOTES[floor] && !s.notes[floor], arena: s.act >= 3, boss,
+  });
+  trip.L = L; trip.visited = new Set();
+  world.buildFloor(L, s.act);
+  hush.reset(L, floor, s.act, night);
+  if (boss) { hush.startBoss(); log(S.BOSS, 'bad', 16); audio.roar(); }
+  if (floor > s.best) s.best = floor;
+  if (floor > s.cycleBest) s.cycleBest = floor;
+  hint(`Floor ${floor}`, 1.8);
+  if (floor >= 3 && s.act === 1 && !s.flags.metHush) { s.flags.metHush = true; setTimeout(() => trip && hint('Something is moving out there. Stay in the light.', 4), 9000); }
+  if (L.braziers.length) setTimeout(() => trip && hint('The way down is shut. Light the three braziers.', 4), 2000);
+  // the story moves on at certain depths
+  if (s.act === 1 && floor >= 10) { endTrip('rope', true); crash1(); return; }
+  if (s.act === 2 && floor >= 20) { endTrip('rope', true); crash2(); return; }
+  drawMap(true);
+}
+function descend() {
+  if (!trip.L.stairs) return;
+  if (world.braziers.some((b) => !b.lit)) { hint('It won\'t open. The braziers aren\'t lit.'); audio.no(); return; }
+  if (trip.floor + 1 >= LAST_FLOOR && !E.lvl(s, 'end')) { hint('Something is holding the way shut from below.'); audio.no(); return; }
+  audio.step2();
+  enterFloor(trip.floor + 1);
+}
+function endTrip(why, quiet = false) {
+  if (!trip || trip.over) return;
+  trip.over = true;
+  const k = keepFrac(why);
+  const g = trip.glimmer * k, a = Math.floor(trip.amber * k);
+  E.gain(s, g); s.amber += a; s.trips++;
+  if (why === 'caught') s.deaths++;
+  hush.clear(); audio.burn(false);
+  world.goHub(); body.classList.remove('trip'); audio.setMode('hub');
+  trip = null;
+  if (!quiet) {
+    const lost = k < 1 ? ` (you dropped ${Math.round((1 - k) * 100)}% on the way)` : '';
+    log(`Back home with ${fmt(g)} glimmer${a ? ` and ${fmt(a)} amber` : ''}${lost}.`, 'good', 8);
   }
-  if (sightBtn) sightBtn.disabled = s.petals < UP.sight.cost;
+  storyChecks(); save();
 }
 
-function reveal() {
-  body.classList.add('sight'); body.classList.remove('blind');
-  $('bigwater').hidden = true; $('darkcount').textContent = '';
-  $('panel').hidden = false; $('hud').hidden = false; $('paneltoggle').hidden = false;
-  input.enabled = true;
-  if (!s.seen['sense:sight']) { s.seen['sense:sight'] = 1; log(S.SENSE.sight, '', 8); }
-  const day = new Date().toLocaleDateString('en', { weekday: 'long' });
-  setTimeout(() => mother('first', ` (P.S. Happy ${day}!)`), 3500);
-  dirty = true;
-}
-
-// ---------------------------------------------------------------- the shop
-let tab = 'grow', dirty = true, jdirty = true, lastSig = '';
-const curName = { petals: 'petals', sap: 'sap', seeds: 'seeds', ash: 'ash' };
-const costText = (cost, cur, sap) => `${fmt(cost)} ${curName[cur]}${sap ? ` + ${fmt(sap)} sap` : ''}`;
-function item({ id, name, cost, cur = 'petals', sap = 0, desc, count, ok }) {
-  return `<div class="item${ok ? '' : ' no'}" data-buy="${id}"><div class="n">${name}</div>${count !== undefined ? `<div class="k">${count}</div>` : `<div class="c">${cost === 0 && !sap ? 'Free' : costText(cost, cur, sap)}</div>`}${count !== undefined ? `<div class="c" style="grid-column:1/-1;text-align:left">${costText(cost, cur, sap)}</div>` : ''}<div class="d">${desc}</div></div>`;
-}
-function growHTML() {
-  const out = []; let sig = 'g';
-  for (const b of BUILDINGS) {
-    if (!E.bldVisible(s, b.id)) continue;
-    const c = E.bldCost(s, b.id), ok = s.petals >= c; sig += b.id + s.b[b.id] + (ok ? 1 : 0);
-    const each = E.bldRate(s, b.id);
-    out.push(item({ id: 'b:' + b.id, name: b.name, cost: c, count: s.b[b.id], ok, desc: `${s.act >= 2 ? b.desc2 : b.desc} <b>+${fmt(each)}/s</b> each${b.sap ? `, ${fmt(b.sap * (s.up.graft_tongues ? 3 : 1))} sap/s` : ''}.` }));
+async function caught() {
+  if (!trip || trip.over) return;
+  trip.over = true;
+  input.releaseLock();
+  if (s.act === 1) {
+    blackout(); crashEl.innerHTML = HUSH_FACE; audio.scream();
+    await wait(500);
+    blackout();
+    await wait(1200);
+    crashEl.hidden = true;
+    trip.over = false; endTrip('caught', true);
+    log(S.CAUGHT[Math.floor(Math.random() * S.CAUGHT.length)], 'bad', 9);
+    log(`You kept ${Math.round(keepFrac('caught') * 100)}% of what you found.`, 'bad', 9);
+  } else {
+    flash(0.8, 1200); audio.hurt();
+    trip.over = false; endTrip('caught', true);
+    log('They dragged you to the rope and pushed you up it. They want you to come back.', 'bad', 9);
   }
-  if (s.b.tulip >= 1 || s.sprouts > 0) {
-    const c = E.sproutCost(s), ok = s.petals >= c; sig += 'sp' + s.sprouts + (ok ? 1 : 0);
-    out.push(item({ id: 's:sprout', name: 'Sprout', cost: c, count: s.sprouts, ok, desc: s.act >= 2 ? 'It looks up at you. It is so small. It waters the flowers so you don\'t have to.' : 'A little helper! Waters the flowers for you, half as well as you do.' }));
+}
+
+// ---------------------------------------------------------------- the minimap and compass
+const mm = $('minimap'), mctx = mm.getContext('2d');
+function drawMap(force = false) {
+  if (!trip || !E.stat(s, 'map')) { mm.hidden = true; return; }
+  mm.hidden = false;
+  const L = trip.L, p = world.player, [ci, cj] = toCell(L, p.x, p.z);
+  let added = false;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const k = (ci + a) * 100 + cj + b; if (!trip.visited.has(k)) { trip.visited.add(k); added = true; } }
+  if (!added && !force && Math.random() > 0.2) return;
+  const c = 170 / L.size;
+  mctx.clearRect(0, 0, 170, 170);
+  for (const k of trip.visited) { const i = Math.floor(k / 100), j = k % 100; if (i < 0 || j < 0 || i >= L.size || j >= L.size || L.g[i][j]) continue; mctx.fillStyle = s.act === 1 ? '#6a8a7a' : '#7a3a40'; mctx.fillRect(i * c, j * c, c + 0.5, c + 0.5); }
+  const mark = (i, j, col, r = 3) => { if (!trip.visited.has(i * 100 + j)) return; mctx.fillStyle = col; mctx.beginPath(); mctx.arc((i + 0.5) * c, (j + 0.5) * c, r, 0, 7); mctx.fill(); };
+  mark(...L.start, '#fff0c0', 4);
+  if (L.stairs) mark(...L.stairs, '#9fe0c0', 4);
+  mctx.fillStyle = '#ffd76a'; mctx.beginPath(); mctx.arc((p.x / 3 + L.size / 2) * c, (p.z / 3 + L.size / 2) * c, 3, 0, 7); mctx.fill();
+}
+
+// ---------------------------------------------------------------- the board
+const treeEl = $('tree'), svg = $('lines'), tip = $('tip');
+const UNIT_X = 128, UNIT_Y = 112;
+let pan = { x: 0, y: 0 }, boardSig = '';
+const curLabel = { glimmer: 'glimmer', amber: 'amber', dreams: 'dreams' };
+function nodePos(n) { return [(n.x + 7) * UNIT_X, (n.y + 5.8) * UNIT_Y]; }
+let panned = false;
+function openBoard() {
+  input.releaseLock(); $('board').hidden = false; audio.page();
+  if (!panned) { panned = true; const r = $('treewrap').getBoundingClientRect(); pan = { x: r.width / 2 - 7 * UNIT_X, y: Math.min(40, r.height - 6.7 * UNIT_Y) }; }
+  boardSig = ''; renderBoard();
+}
+function closeBoard() { $('board').hidden = true; tip.hidden = true; save(); }
+function renderBoard() {
+  if ($('board').hidden) return;
+  $('bg').textContent = fmt(s.glimmer); $('ba').textContent = fmt(s.amber); $('bd').textContent = fmt(s.dreams);
+  $('ba-w').hidden = s.act < 2 && !s.amber; $('bd-w').hidden = !s.sleeps && !s.dreams;
+  const vis = NODES.filter((n) => E.nodeVisible(s, n) && (n.req.length === 0 || n.req.some((r) => E.lvl(s, r) > 0)));
+  const sig = vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('');
+  treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`;
+  if (sig === boardSig) return;
+  boardSig = sig;
+  let lines = '';
+  for (const n of vis) for (const r of n.req) { const m = NODE[r]; if (!vis.includes(m)) continue; const [x1, y1] = nodePos(n), [x2, y2] = nodePos(m); lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${E.lvl(s, r) ? '#e04a5a' : 'rgba(0,0,0,.3)'}" stroke-width="2" stroke-dasharray="${E.lvl(s, n.id) ? '' : '4 4'}"/>`; }
+  svg.innerHTML = lines;
+  for (const el of [...treeEl.querySelectorAll('.nd')]) el.remove();
+  for (const n of vis) {
+    const el = document.createElement('div');
+    const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n);
+    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ''}`;
+    el.dataset.id = n.id;
+    const [x, y] = nodePos(n); el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.innerHTML = `<div class="nm">${unlocked ? n.name : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'pinned' : ''}</div><div class="cs">${max ? 'done' : unlocked ? `${fmt(cost)} ${curLabel[n.cur]}` : ''}</div>`;
+    treeEl.appendChild(el);
   }
-  if (!out.length) out.push('<p class="empty">Water the flower. Something will grow.</p>');
-  return [out.join(''), sig];
 }
-function upgradesHTML(filter) {
-  const list = UPGRADES.filter((u) => filter(u) && E.upVisible(s, u)).sort((a, b) => a.cost - b.cost);
-  let sig = filter.name;
-  const html = list.map((u) => { const ok = E.canAfford(s, u); sig += u.id + (ok ? 1 : 0); return item({ id: 'u:' + u.id, name: u.name, cost: u.cost, cur: u.cur, sap: u.sapCost, desc: u.desc, ok }); }).join('');
-  return [html || '<p class="empty">Nothing yet. Keep growing.</p>', sig];
-}
-const isNormal = (u) => u.cur === 'petals' || (u.cur === 'sap');
-const isHeir = (u) => u.cur === 'seeds';
-const isAsh = (u) => u.cur === 'ash';
-function journalHTML() {
-  const j = [...(s.flags.journal || [])].reverse();
-  if (!j.length) return '<p class="empty">Letters and notes you find will be kept here.</p>';
-  return '<div class="journal">' + j.map((k) => {
-    const [t, id] = k.split(':');
-    if (t === 'm') return `<p><i>${S.MOTHER[id]}${s.flags['mx_' + id] || ''}</i></p>`;
-    if (t === 'w') return `<p>${S.WREN[id].text}</p>`;
-    if (t === 'c') return `<p>${S.CABINET_OPEN}</p>`;
-    return '';
-  }).join('') + '</div>';
-}
-function renderPanel(force = false) {
-  // which tabs exist
-  const tabs = { grow: s.act < 3, upgrades: s.act < 3, heirlooms: s.act === 2 && (s.replants >= 1 || s.seeds > 0), ash: s.act >= 3, journal: true };
-  for (const b of document.querySelectorAll('#tabs button')) b.hidden = !tabs[b.dataset.tab];
-  if (!tabs[tab]) setTab(s.act >= 3 ? 'ash' : 'grow');
-  let html, sig;
-  if (tab === 'grow') [html, sig] = growHTML();
-  else if (tab === 'upgrades') [html, sig] = upgradesHTML(isNormal);
-  else if (tab === 'heirlooms') [html, sig] = upgradesHTML(isHeir);
-  else if (tab === 'ash') [html, sig] = upgradesHTML(isAsh);
-  else { if (!jdirty && !force) return; html = journalHTML(); sig = 'j' + (s.flags.journal || []).length; jdirty = false; }
-  if (sig === lastSig && !force) return;
-  lastSig = sig;
-  $('tab-' + tab).innerHTML = html;
-  // the replant button and compost toggle
-  const can = E.canReplant(s);
-  $('replant').hidden = !can; if (can) $('replant').textContent = `Replant (+${E.seedsFor(s)} seeds)`;
-  $('compostctl').hidden = !s.up.compost || s.act >= 3;
-}
-function setTab(t) {
-  tab = t; lastSig = '';
-  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === t);
-  for (const d of document.querySelectorAll('.tab')) d.hidden = d.id !== 'tab-' + t;
-  if (t === 'journal') jdirty = true;
-  renderPanel(true);
-}
-$('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { setTab(b.dataset.tab); audio.pop(); } });
-$('panel').addEventListener('click', (e) => {
-  const it = e.target.closest('[data-buy]'); if (!it) return;
-  const [k, id] = it.dataset.buy.split(':');
-  let ok = false;
-  if (k === 'b') ok = E.buyBuilding(s, id, e.shiftKey ? 10 : 1) > 0;
-  if (k === 's') { ok = E.buySprout(s); if (ok && e.shiftKey) for (let i = 0; i < 9 && E.buySprout(s); i++); }
-  if (k === 'u') { ok = E.buyUpgrade(s, id); if (ok) applyUpgrade(id); }
-  if (ok) { audio.buy(); it.classList.add('new'); if (k === 's') mother('sprout'); renderPanel(true); }
-  else audio.pop();
+treeEl.addEventListener('click', (e) => {
+  const el = e.target.closest('.nd'); if (!el || dragMoved > 5) return;
+  const id = el.dataset.id; let n = 0;
+  for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) if (E.buy(s, id)) n++; else break;
+  if (n) { audio.buy(); applyBuy(id); boardSig = ''; renderBoard(); treeEl.querySelector(`[data-id="${id}"]`)?.classList.add('bought'); showTip(id, e); }
+  else audio.no();
 });
-$('compostOn').addEventListener('change', (e) => { s.compostOn = e.target.checked; });
-$('replant').addEventListener('click', () => confirmBox(S.REPLANT_ASK, () => {
-  E.replant(s); s.flags.rewake = true; s.flags.pos = null; save(); saveBlocked = true;
-  try { location.reload(); } catch { saveBlocked = false; }
-}));
-$('paneltoggle').addEventListener('click', () => $('panel').classList.toggle('closed'));
+function showTip(id, e) {
+  const n = NODE[id]; if (!n) return;
+  const unlocked = E.nodeUnlocked(s, n);
+  tip.innerHTML = unlocked ? `<b>${n.name}</b><br>${n.desc}${n.max > 1 ? `<br><small>Pinned ${E.lvl(s, id)} of ${n.max}</small>` : ''}` : '<b>???</b><br>Pin up what it hangs from first.';
+  tip.hidden = false; tip.style.left = Math.min(innerWidth - 270, e.clientX + 14) + 'px'; tip.style.top = Math.min(innerHeight - 100, e.clientY + 14) + 'px';
+}
+treeEl.addEventListener('mousemove', (e) => { const el = e.target.closest('.nd'); if (el) showTip(el.dataset.id, e); else tip.hidden = true; });
+treeEl.addEventListener('mouseleave', () => { tip.hidden = true; });
+let drag = null, dragMoved = 0;
+$('treewrap').addEventListener('pointerdown', (e) => { drag = { x: e.clientX - pan.x, y: e.clientY - pan.y }; dragMoved = 0; });
+addEventListener('pointermove', (e) => { if (!drag) return; const nx = e.clientX - drag.x, ny = e.clientY - drag.y; dragMoved += Math.abs(nx - pan.x) + Math.abs(ny - pan.y); pan = { x: nx, y: ny }; treeEl.style.transform = `translate(${pan.x}px, ${pan.y}px)`; });
+addEventListener('pointerup', () => { drag = null; });
+$('boardclose').addEventListener('click', closeBoard);
+function applyBuy(id) {
+  if (id === 'sprites' && E.lvl(s, 'sprites') === 1) log('A moss sprite moved into the jar on the shelf. It waved.', 'good', 8);
+  if (id === 'end') log('The hatch is breathing. Go down to her when you\'re ready.', 'bad', 10);
+  if (id === 'map' || id === 'compass') hint('You\'ll have it next time you go down.', 2.5);
+  storyChecks();
+}
 
-// settings
-$('settingsbtn').addEventListener('click', () => {
-  $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality;
-  $('wipe').textContent = s.act === 1 ? 'Start over completely' : 'Forget everything';
-  openModal('settings');
-});
-$('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
-$('vol').addEventListener('input', (e) => { prefs.vol = +e.target.value; audio.setVolume(prefs.vol); savePrefs(); });
-$('quality').addEventListener('change', (e) => { prefs.quality = e.target.value; savePrefs(); hint('Takes effect next time the game opens', 3); });
-$('wipe').addEventListener('click', () => { $('settings').hidden = true; confirmBox(s.act === 1 ? 'Start a brand new garden? Everything will be gone.' : 'Forget everything? You can. She won\'t.', () => { saveBlocked = true; store.del(KEY); location.reload(); }); });
-
-// the dial on the cabinet
+// ---------------------------------------------------------------- the trunk
 const digits = [...document.querySelectorAll('.digits input')];
 digits.forEach((d, i) => d.addEventListener('input', () => { d.value = d.value.replace(/\D/g, '').slice(-1); if (d.value && digits[i + 1]) digits[i + 1].focus(); }));
 $('dialtry').addEventListener('click', () => {
-  const code = digits.map((d) => d.value).join('');
-  if (code === S.CODE) {
-    $('dial').hidden = true; s.flags.libraryOpen = true; journal('c:cabinet'); audio.sting();
-    setTimeout(() => paper(S.CABINET_OPEN), 300);
-  } else { audio.hit(); $('dialhint').textContent = 'Click. Nothing. "' + S.CABINET_HINT.split('"')[1] + '"'; digits.forEach((d) => (d.value = '')); digits[0].focus(); }
+  if (digits.map((d) => d.value).join('') === S.CODE) {
+    $('dial').hidden = true; s.flags.trunk = true; audio.roar(); storyChecks(); save();
+    setTimeout(() => paper(S.TRUNK_OPEN), 300);
+  } else { audio.no(); $('dialhint').textContent = 'Click. It doesn\'t open.'; digits.forEach((d) => (d.value = '')); digits[0].focus(); }
 });
 
-// ---------------------------------------------------------------- clicking in the world
+// ---------------------------------------------------------------- using things
 const PROMPT = {
-  flower: 'Water it', plant: () => (s.up.touch ? 'Water it' : 'Too far to reach'), note: 'Read', cabinet: () => (s.flags.libraryOpen ? 'Look inside' : 'Locked'),
-  hatch: () => (s.up.cellar ? 'Climb down' : 'Locked'), ladder: 'Climb up', roots: 'Cut the roots (sap)', blight: 'Pull out the rot', weed: 'Hit it', lamp: 'Look at it',
+  bed: () => (E.dreamsFor(s) > 0 ? `Sleep (+${E.dreamsFor(s)} dreams)` : 'Bed'), letter: 'Read', board: 'Look at the board', hatch: () => (E.lvl(s, 'end') ? 'Go down to her' : `Go down (floor ${E.startFloor(s)})`),
+  trunk: () => (s.flags.trunk ? 'Look inside' : 'Locked'), clock: () => `It's ${clock()}`, rope: 'Climb up the rope (keep everything)', stairs: 'Go down', note: 'Read',
 };
-function water(h, sx, sy) {
-  const v = E.click(s); audio.water();
-  floatText('+' + fmt(v), sx, sy);
-  if (h?.point) world.burst(h.point, s.act >= 2 && Math.random() < 0.3 ? 0x8a0010 : 0x8fd0ff, 6, 1.2, 0.025);
-  if (s.act >= 2 && Math.random() < 0.06) audio.squelch();
-}
-let atkCool = 0, altCool = 0;
-function doClick(ndc, sx, sy) {
-  if (busy || modalOpen() || !world || !s.up.sight) return;
-  if (s.act >= 3 && combat && combat.inArena()) { attack(); return; }
-  const h = world.pick(s.up.legs ? 3.2 : 2.4, ndc);
-  if (!h) return;
+function use() {
+  if (!world || modalOpen() || busy) return;
+  const h = world.pickAt(2.6); if (!h) return;
   switch (h.type) {
-    case 'flower': water(h, sx, sy); break;
-    case 'plant': if (s.up.touch) water(h, sx, sy); else hint('Your hands don\'t know how yet'); break;
-    case 'note': { const n = S.WREN[h.id]; s.notes[h.id] = 1; journal('w:' + h.id); paper(n.text); break; }
-    case 'cabinet':
-      if (s.flags.libraryOpen) paper(S.CABINET_OPEN);
-      else { $('dialhint').textContent = S.CABINET_HINT; digits.forEach((d) => (d.value = '')); openModal('dial'); setTimeout(() => digits[0].focus(), 50); }
+    case 'board': openBoard(); break;
+    case 'letter': { const L = currentLetter(); s.flags.unread = false; paper(L.text, L.scrawl); if (s.act === 2) s.flags.nan2 = Math.min((s.flags.nan2 || 0) + 1, S.NAN2.length - 1); break; }
+    case 'bed': {
+      const d = E.dreamsFor(s);
+      if (!d) { hint(s.best >= 6 ? 'You\'re not tired. Go deeper first.' : 'You\'re not tired yet. (Reach floor 6.)', 3); break; }
+      confirmBox(`Go to sleep? You'll forget everything pinned on the board with glimmer, and all your glimmer. You'll keep your dreams: +${d}.`, () => {
+        const got = E.sleep(s); flash(1, 2500); audio.page();
+        log(`You slept for a long time. You dreamed ${got} dreams. The board is bare again.`, 'good', 10);
+        if (s.sleeps === 1) log('The board has a new corner for dreams.', 'good', 10);
+        storyChecks(); save();
+      });
       break;
-    case 'hatch':
-      if (s.up.cellar && s.act === 2) { world.goCellar(true); audio.heart(1); if (!s.seen.cellar) { s.seen.cellar = 1; setTimeout(() => log(S.WREN_CELLAR, 'bad', 12), 3000); } }
-      else hint(s.act === 1 ? 'It\'s locked. The wood is warm.' : 'It\'s open a crack.');
-      break;
-    case 'ladder': world.goCellar(false); break;
-    case 'roots': {
-      const amt = 1 + E.sapRate(s) * 2; s.sap += amt; audio.squelch();
-      world.burst(h.point, 0x8a0010, 14, 2.5, 0.04); floatText('+' + fmt(amt) + ' sap', sx, sy); break;
     }
-    case 'blight': world.removeBlight(h.b); if (h.b.counted) s.blights = Math.max(0, s.blights - 1); audio.pop(); break;
-    case 'weed': if (world.hitWeed(h.w, s.up.trowel ? 3 : 1)) audio.squelch(); else audio.hit(); break;
-    case 'lamp':
-      if (s.act === 1) { flash(0.95, 2500); hint('Too bright.'); }
-      else { hint('It blinks.'); if (!s.seen.lamp) { s.seen.lamp = 1; audio.sting(); } }
+    case 'hatch': startTrip(E.lvl(s, 'end') && s.act >= 3 ? LAST_FLOOR : E.startFloor(s)); break;
+    case 'trunk':
+      if (s.flags.trunk) paper(S.TRUNK_OPEN);
+      else { $('dialhint').textContent = S.TRUNK_HINT; digits.forEach((d) => (d.value = '')); openModal('dial'); setTimeout(() => digits[0].focus(), 50); }
       break;
+    case 'clock': hint(`It's ${clock()}${night ? '. You should be asleep.' : '.'}`, 3); break;
+    case 'rope': endTrip('rope'); break;
+    case 'stairs': descend(); break;
+    case 'note': { const f = trip.floor; s.notes[f] = 1; world.noteMesh.visible = false; paper(S.NOTES[f], f >= 10); break; }
   }
 }
 function attack() {
-  if (atkCool > 0) return;
-  atkCool = 0.45 / E.rateMult(s);
-  combat.swing(s);
-  world.camera.rotation.z = 0.05;
+  if (!trip || s.act < 2 || !E.stat(s, 'hatchet') || trip.atk > 0) return false;
+  trip.atk = 0.42;
+  const n = hush.swing(30 * E.stat(s, 'dmg'));
+  audio.swing(); if (n) audio.squelch();
+  world.camera.rotation.z = 0.06;
+  world.hand.rotation.z = -0.8; setTimeout(() => (world.hand.rotation.z = 0), 160);
+  return true;
 }
-function shoot() {
-  if (!E.has(s, 'seedgun') || altCool > 0 || !combat) return;
-  altCool = 0.6 / E.rateMult(s);
-  const cam = world.camera, dir = new (cam.position.constructor)(0, 0, -1).applyQuaternion(cam.quaternion);
-  combat.shoot(s, cam.position.clone().addScaledVector(dir, 0.6), dir, 30 * E.dmgMult(s), true, 26, 0.12, 3.5);
-  audio.pop();
+function fire() {
+  if (!trip || s.act < 2 || !E.stat(s, 'flaregun') || trip.alt > 0) return;
+  trip.alt = 1.1; hush.fire(60 * E.stat(s, 'dmg')); audio.flare();
+}
+function lightFlare() {
+  if (!trip || trip.flares <= 0) { if (trip) hint('No flares left.'); return; }
+  trip.flares--; trip.flareT = 8; hush.scatter(8); audio.flare(); flash(0.5, 1500);
 }
 
-// pointer: click picks at the cursor; once the pointer is locked, at the crosshair
-let down = null, mouseX = -1, mouseY = -1;
+// pointer: first click captures the mouse; after that, left click swings (later) or uses
 const canvas = $('view');
-const ndcAt = (x, y) => { const r = canvas.getBoundingClientRect(); return { x: ((x - r.left) / r.width) * 2 - 1, y: -((y - r.top) / r.height) * 2 + 1 }; };
 addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !(e.target === canvas || (e.target.id === 'touch' && e.pointerType === 'mouse'))) return;
+  if (e.target !== canvas && !(e.target.id === 'touch' && e.pointerType === 'mouse')) return;
   audio.init();
-  down = { x: e.clientX, y: e.clientY, locked: input.locked };
-  if (input.locked) { const r = canvas.getBoundingClientRect(); doClick({ x: 0, y: 0 }, r.left + r.width / 2, r.top + r.height / 2); down = null; }
-});
-addEventListener('pointerup', (e) => {
-  if (e.button !== 0 || !down) return;
-  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-  if (moved < 6) doClick(ndcAt(e.clientX, e.clientY), e.clientX, e.clientY);
-  down = null;
-});
-addEventListener('pointermove', (e) => { mouseX = e.clientX; mouseY = e.clientY; });
-// taps on the touch layer (it covers the canvas once you can walk)
-let tap = null;
-$('touch').addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') tap = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-$('touch').addEventListener('pointerup', (e) => {
-  if (tap && performance.now() - tap.t < 300 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12 && e.clientX > innerWidth * 0.42) doClick(ndcAt(e.clientX, e.clientY), e.clientX, e.clientY);
-  tap = null;
+  if (e.button !== 0 || busy || modalOpen()) return;
+  if (!input.locked && !input.lockFailed && input.device !== 'touch') return; // this click is for capturing
+  if (!attack()) use();
 });
 
 // ---------------------------------------------------------------- crashes
 const crashEl = $('crash');
+let busy = false;
 function crashWindow(title, msg, buttons) {
   crashEl.className = ''; crashEl.hidden = false;
   crashEl.innerHTML = `<div class="win"><div class="tb">${title}</div><div class="body"><div class="ico">✕</div><div>${msg}</div></div><div class="btns">${buttons.map((b, i) => `<button data-i="${i}">${b}</button>`).join('')}</div></div>`;
   return new Promise((res) => { crashEl.onclick = (e) => { const b = e.target.closest('button'); if (b) { crashEl.onclick = null; res(+b.dataset.i); } }; });
 }
 function blackout(cls = 'black') { crashEl.hidden = false; crashEl.className = cls; crashEl.innerHTML = ''; }
-
-
-// a face, for half a second
-const SCARE = (() => {
-  let petals = '';
-  for (let i = 0; i < 14; i++) petals += `<ellipse cx="200" cy="62" rx="34" ry="78" fill="#f4e6e0" stroke="#c9a9a0" stroke-width="3" transform="rotate(${i * (360 / 14)} 200 200)"/>`;
+const HUSH_FACE = (() => {
   let teeth = '';
-  for (let i = 0; i < 13; i++) { const x = 128 + i * 11.5; teeth += `<path d="M${x} 228 l5.5 ${16 + (i % 3) * 6} l5.5 -${16 + (i % 3) * 6}z" fill="#fffbe8"/><path d="M${x} 292 l5.5 -${14 + (i % 2) * 7} l5.5 ${14 + (i % 2) * 7}z" fill="#fffbe8"/>`; }
-  return `<svg class="scare" viewBox="0 0 400 400">${petals}<circle cx="200" cy="200" r="112" fill="#f2c35b"/>` +
-    `<ellipse cx="160" cy="168" rx="22" ry="30" fill="#120000"/><ellipse cx="240" cy="168" rx="22" ry="30" fill="#120000"/>` +
-    `<circle cx="165" cy="160" r="5" fill="#fff"/><circle cx="245" cy="160" r="5" fill="#fff"/>` +
-    `<path d="M120 226 Q200 216 280 226 Q290 262 270 296 Q200 312 130 296 Q110 262 120 226z" fill="#5a0008"/>${teeth}` +
-    `<path d="M150 300 q3 30 0 50 q-3 -20 0 -50z M232 302 q4 40 0 70 q-4 -30 0 -70z" fill="#8a0010"/>` +
-    `<ellipse cx="128" cy="212" rx="14" ry="7" fill="#f7b7c5" opacity=".8"/><ellipse cx="272" cy="212" rx="14" ry="7" fill="#f7b7c5" opacity=".8"/></svg>`;
+  for (let i = 0; i < 14; i++) { const x = 112 + i * 12.5, h = 18 + (i % 3) * 7; teeth += `<path d="M${x} 232 l6 ${h} l6 -${h}z" fill="#fff6e0"/><path d="M${x} 318 l6 -${h - 4} l6 ${h - 4}z" fill="#fff6e0"/>`; }
+  let fuzz = ''; for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2; fuzz += `<circle cx="${200 + Math.cos(a) * 165}" cy="${210 + Math.sin(a) * 160}" r="${26 + (i % 4) * 6}" fill="#2a2430"/>`; }
+  const btn = (cx) => `<circle cx="${cx}" cy="160" r="38" fill="#f4f0e8" stroke="#c8c0b0" stroke-width="4"/>${[[-10, -10], [10, -10], [-10, 10], [10, 10]].map(([a, b]) => `<circle cx="${cx + a}" cy="${160 + b}" r="5" fill="#0a0505"/>`).join('')}<path d="M${cx - 14} 146 L${cx + 14} 174 M${cx + 14} 146 L${cx - 14} 174" stroke="#3a2a2a" stroke-width="3"/>`;
+  return `<svg class="scare" viewBox="0 0 400 400">${fuzz}<circle cx="200" cy="210" r="165" fill="#2a2430"/>${btn(140)}${btn(260)}` +
+    `<path d="M100 228 Q200 214 300 228 Q312 280 290 330 Q200 350 110 330 Q88 280 100 228z" fill="#5a0008"/>${teeth}` +
+    `<path d="M100 228 l-12 -8 M300 228 l12 -8 M110 330 l-10 8 M290 330 l10 8" stroke="#e8e0d0" stroke-width="3"/>` +
+    `<path d="M160 340 q4 30 0 52 q-4 -22 0 -52z M236 342 q5 34 0 50 q-5 -16 0 -50z" fill="#8a0010"/></svg>`;
 })();
 
+function darkLines(lines, then, gap = 2000) {
+  const d = $('dark'), dl = $('darklog'); d.classList.remove('gone'); dl.innerHTML = '';
+  for (const b of d.querySelectorAll('.big')) b.remove();
+  lines.forEach((t, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(t); dl.appendChild(p); }, 500 + i * gap));
+  setTimeout(then, 500 + lines.length * gap);
+}
+function darkButton(text, fn) { const b = document.createElement('button'); b.className = 'big'; b.textContent = text; b.onclick = () => { b.remove(); $('dark').classList.add('gone'); fn(); }; $('dark').appendChild(b); }
+
 async function crash1() {
-  if (busy) return; busy = true;
-  input.releaseLock(); input.enabled = false;
-  audio.silence(60);
-  await wait(1400);
-  const pick = await crashWindow(S.TITLE, `<b>${S.CRASH1}</b><br><br>If you close the program, you might lose information.`, ['Close the program', 'Wait for the program to respond']);
+  busy = true; input.releaseLock(); input.enabled = false; audio.silence(60);
+  await wait(1200);
+  const pick = await crashWindow(S.TITLE, `<b>${S.CRASH}</b><br><br>If you close the program, you might lose information.`, ['Close the program', 'Wait for the program to respond']);
   if (pick === 1) { crashEl.querySelector('.tb').textContent = `${S.TITLE} (Not Responding)`; await wait(2600); }
   blackout('black glitch'); audio.glitch();
   await wait(900);
-  // something is very close
-  s.act = 2; world.setAct(2); body.classList.remove('act1'); body.classList.add('act2');
-  blackout('black'); crashEl.innerHTML = SCARE; audio.scream();
+  blackout(); crashEl.innerHTML = HUSH_FACE; audio.scream();
   await wait(450);
-  blackout('black');
-  await wait(2200);
-  body.classList.remove('sight');
+  blackout();
+  s.act = 2; s.flags.nan2 = 0; save();
+  await wait(1800);
   crashEl.hidden = true;
-  save();
-  darkLines(S.AFTER_CRASH, () => darkButton('Open your eyes', startAct2), 2200);
+  darkLines(S.AFTER_CRASH, () => darkButton('Get up', () => { applyAct(); busy = false; input.enabled = true; log(S.ACT2, 'bad', 14); audio.setMode('hub'); save(); }), 2300);
 }
-function startAct2() {
-  applyWorld(); audio.setAct(2); audio.silence(1);
-  body.classList.add('sight'); input.enabled = true; busy = false;
-  world.player.x = 0; world.player.z = 0.3; world.player.seated = !s.up.legs; world.player.yaw = 0; world.player.pitch = -0.25;
-  s.flags.replantKnown = true;
-  log(S.ACT2_START, 'bad', 14);
-  setTimeout(() => mother('act2'), 5000);
-  dirty = true; save();
-}
-
 async function crash2() {
-  if (busy) return; busy = true;
-  input.releaseLock(); input.enabled = false;
-  audio.glass(); flash(1, 1800);
-  await wait(1300);
-  await crashWindow(S.TITLE, `<b>${S.TITLE} has stopped working</b><br><br>A problem caused the program to stop working correctly. Please close the program.`, ['Close program']);
-  blackout('black glitch'); audio.glitch(); audio.roar();
+  busy = true; input.releaseLock(); input.enabled = false; audio.silence(60);
+  flash(1, 1600); audio.roar();
+  await wait(1400);
+  await crashWindow(S.TITLE, `<b>${S.CRASH2}</b><br><br>A problem caused the program to stop working correctly. Please close the program.`, ['Close program']);
+  blackout('black glitch'); audio.glitch();
   await wait(1500);
   s.act = 3; save();
-  body.classList.remove('sight'); crashEl.hidden = true;
-  darkLines(S.ACT3_START, () => darkButton('Pick up the shears', startAct3), 2400);
+  crashEl.hidden = true;
+  darkLines(S.ACT3, () => darkButton('Light the lantern', () => { applyAct(); busy = false; input.enabled = true; startTrip(20); save(); }), 2400);
 }
-function startAct3() {
-  applyWorld();
-  body.classList.add('sight'); input.enabled = true; busy = false;
-  Object.assign(world.player, { x: 0, z: -40, yaw: 0, pitch: 0, seated: false });
-  if (world.player.inCellar) world.goCellar(false);
-  hint('North. Through the glass.', 5);
-  setTab('ash'); dirty = true; save();
-}
-
 function ending() {
-  busy = true; input.releaseLock(); s.flags.ended = true; save();
+  busy = true; input.releaseLock(); s.flags.ended = true;
+  setTimeout(() => { if (trip) { trip.over = false; endTrip('rope', true); } save(); }, 100);
   const el = $('ending'); el.hidden = false; el.innerHTML = '';
-  S.ENDING.forEach((line, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = line; el.appendChild(p); }, 1500 + i * 3800));
+  S.ENDING.forEach((line, i) => setTimeout(() => { const p = document.createElement('p'); p.textContent = S.fill(line); el.appendChild(p); }, 2000 + i * 4200));
   setTimeout(() => {
     const p = document.createElement('p'); p.className = 'small';
     const h = Math.floor(s.playTime / 3600), m = Math.floor((s.playTime % 3600) / 60);
-    p.textContent = `You kept the garden for ${h ? h + 'h ' : ''}${m}m, since ${s.firstDate}. ${fmt(s.kills)} things put to rest.`;
+    p.textContent = `You spent ${h ? h + 'h ' : ''}${m}m in the Mossbottom, starting ${s.firstDate}. ${s.trips} trips down. ${fmt(s.kills)} Hushes set free.`;
     el.appendChild(p);
     const b = document.createElement('button'); b.className = 'big'; b.textContent = 'Stay a while';
     b.onclick = () => { el.hidden = true; busy = false; input.enabled = true; };
     el.appendChild(b);
-  }, 1500 + S.ENDING.length * 3800 + 1000);
+  }, 2000 + S.ENDING.length * 4200 + 1000);
 }
 
-// ---------------------------------------------------------------- timers for things that happen on their own
-let chatT = 20, blightT = 90, weedT = 120, nightCheck = 0, saveT = 10, uiT = 0, heartT = 0, promptT = 0, burning = false;
-function chatter() {
-  if (!s.sprouts || !s.up.sight || s.act >= 3) return;
-  let lines = s.act >= 2 ? S.SPROUT_LINES_2 : S.SPROUT_LINES;
-  if (night) lines = S.SPROUT_NIGHT(clock());
-  log(`"${lines[Math.floor(Math.random() * lines.length)]}"`, 'sprout', 7);
-  audio.chirp(s.act >= 2);
+function applyAct() {
+  body.classList.toggle('act1', s.act === 1); body.classList.toggle('act2', s.act === 2); body.classList.toggle('act3', s.act >= 3);
+  world?.setAct(s.act); audio.act = s.act;
+  world?.setSky(night);
 }
 
-function onEvents(ev) {
-  for (const e of ev) if (e === 'composted') {
-    const t = s.act === 1 ? S.COMPOST[Math.min(s.composted - 1, S.COMPOST.length - 1)] : S.COMPOST_2[Math.floor(Math.random() * S.COMPOST_2.length)];
-    log(t, s.act === 1 && s.composted < 3 ? '' : 'bad', 9);
-    if (s.act === 1 && s.composted >= 3) setTimeout(crash1, 6000);
-  }
-}
+// ---------------------------------------------------------------- settings
+$('settingsbtn').addEventListener('click', () => { $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality; $('wipe').textContent = s.act === 1 ? 'Start over completely' : 'Forget everything'; openModal('settings'); });
+$('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
+$('vol').addEventListener('input', (e) => { prefs.vol = +e.target.value; audio.setVolume(prefs.vol); savePrefs(); });
+$('quality').addEventListener('change', (e) => { prefs.quality = e.target.value; savePrefs(); hint('Takes effect next time the game opens.', 3); });
+$('wipe').addEventListener('click', () => { $('settings').hidden = true; confirmBox(s.act === 1 ? 'Start again from the very beginning? Everything will be gone.' : 'Forget everything? You can. She won\'t.', () => { saveBlocked = true; store.del(KEY); location.reload(); }); });
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !$('board').hidden) closeBoard();
+  if (e.code === 'Tab') e.preventDefault();
+});
 
+// ---------------------------------------------------------------- every frame
+let saveT = 10, uiT = 0, promptT = 0, nightT = 30, chatT = 40, heartT = 0, dripT = 3, burning = false;
 function frame(dt) {
-  if (busy) return;
-  const playing = s.up.sight;
-  // the economy
-  onEvents(E.tick(s, dt));
-  // compost: a sprout walks over just before its time
-  if (world && s.up.compost && s.compostOn && s.sprouts > 0 && s.compostT > 33 && !world.sprouts.some((x) => x.mode === 'compost')) world.sendToCompost(() => audio.crunch());
-  // controls
+  E.tick(s, dt);
+  if (busy || !world) return;
   const k = input.consume(dt);
-  if (world && playing && !modalOpen()) {
-    const p = world.player, sens = prefs.sens;
-    p.yaw -= k.lookX * sens; p.pitch -= k.lookY * sens;
-    if (p.seated) { p.yaw = Math.max(-1.1, Math.min(1.1, p.yaw)); p.pitch = Math.max(-1.1, Math.min(0.5, p.pitch)); }
-    else p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
-    if (!p.seated) {
-      const fast = s.act >= 3 ? (k.sprint ? 9 : 6) : (k.sprint ? 5.5 : 3.2);
-      world.move(dt, k.x, k.y, fast);
-    }
-    for (const e of k.events) {
-      if (e === 'use') { const r = canvas.getBoundingClientRect(); doClick({ x: 0, y: 0 }, r.left + r.width / 2, r.top + r.height / 2); }
-      if (e === 'throw' && s.act >= 3) shoot();
-    }
-  }
-  // fighting
-  if (combat && s.act >= 3) {
-    atkCool -= dt; altCool -= dt;
-    const fighting = combat.inArena() && !modalOpen();
-    const holding = (input.held || k.use) && fighting;
-    const burn = holding && E.has(s, 'burner');
-    if (burn) combat.burn(s, dt); else if (holding) attack();
-    if (burn !== burning) { burning = burn; audio.burner(burn); }
-    combat.update(dt, s, s.act);
-    $('hp').firstElementChild.style.width = Math.max(0, (combat.hp / combat.maxHp) * 100) + '%';
-    $('vignette').style.opacity = combat.hurtT > 0 ? 1 : combat.hp < 30 ? 0.5 : 0;
-    world.camera.rotation.z *= 0.8;
-  }
-  // act two: rot, weeds and heartbeats
-  if (s.act === 2 && playing && world) {
-    if ((blightT -= dt) <= 0) { blightT = 70 + Math.random() * 60; if (world.spawnBlight()) { if (!s.seen.blight) { s.seen.blight = 1; log(S.BLIGHT, 'bad', 10); } else hint('Something is rotting', 2.5); } }
-    const limit = E.has(s, 'eyes') ? 50 : 25;
-    for (const b of world.blightList) if (!b.counted && b.age > limit) { b.counted = true; s.blights++; log('The rot spread. Everything grows a little slower.', 'bad', 8); }
-    if ((weedT -= dt) <= 0) {
-      weedT = 90 + Math.random() * 70;
-      if (world.weeds.length < 4) { world.spawnWeed(); if (!s.flags.weedSeen) { s.flags.weedSeen = true; log(S.WEED, 'bad', 10); } }
-    }
-    for (const w of world.weeds) if (w.eating > 0) s.petals = Math.max(0, s.petals - E.pps(s) * 0.04 * dt);
-    if (world.player.inCellar && (heartT -= dt) <= 0) { heartT = 0.9; audio.heart(0.8); }
-    // Wren, in the roots
-    if (world.player.inCellar && !s.seen.wrenTurn) {
-      const wp = world.wren.position, p = world.player;
-      const d = Math.hypot(wp.x - p.x, wp.z - p.z);
-      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-      if (d < 3.2 && ((wp.x - p.x) * fx + (wp.z - p.z) * fz) / d > 0.85) {
-        s.seen.wrenTurn = 1; world.wrenHead.rotation.y = 1.2; world.wrenHead.rotation.z = 0.4;
-        audio.sting(); $('vignette').style.opacity = 1; setTimeout(() => ($('vignette').style.opacity = 0), 700);
-      }
+  const p = world.player;
+  const paused = modalOpen();
+  if (!paused) {
+    p.yaw -= k.lookX * prefs.sens; p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - k.lookY * prefs.sens));
+    let speed = trip ? E.stat(s, 'speed') : 2.6;
+    if (k.sprint) speed *= 1.35;
+    if (trip && trip.dark > 0) speed *= 0.6;
+    const moved = world.move(dt, k.x, k.y, speed);
+    if (moved && Math.floor(p.bob / Math.PI) !== Math.floor((p.bob - moved * 2.6) / Math.PI)) audio.step2();
+    for (const ev of k.events) {
+      if (ev === 'use') use();
+      if (ev === 'flash') lightFlare();
+      if (ev === 'throw') fire();
     }
   }
-  // moonblooms
-  if (world && playing) s.moonWatched = world.moonWatched();
-  // story milestones
-  if (s.b.moon >= 1) mother('moon');
-  if (s.b.heart >= 1) mother('heart');
-  if (s.replants >= 1 && s.up.sight) mother('replant');
-  // sprouts talk
-  if ((chatT -= dt) <= 0) { chatT = 18 + Math.random() * 20; chatter(); }
-  // real time
-  if ((nightCheck -= dt) <= 0) {
-    nightCheck = 30; const n = isNight();
-    if (n !== night) setNight(n);
-    if (n && playing && !s.seen['night' + new Date().toDateString()]) { s.seen['night' + new Date().toDateString()] = 1; log(S.nightText(new Date().getHours()), 'bad', 10); }
+  if (trip && !trip.over && !paused) tripFrame(dt, k);
+  world.update(dt);
+  audio.tick(night);
+  // what you're looking at
+  if ((promptT -= dt) <= 0) {
+    promptT = 0.12;
+    const h = paused ? null : world.pickAt(2.6);
+    const pr = h ? PROMPT[h.type] : '';
+    $('prompt').textContent = typeof pr === 'function' ? pr() : pr || '';
+    $('crosshair').classList.toggle('hot', !!h);
+    $('clicktolook').hidden = input.locked || input.lockFailed || input.device === 'touch' || paused || !input.enabled;
   }
-  // the world
-  if (world && playing) {
-    if (!world.sprouts.some((x) => x.mode === 'compost')) world.syncSprouts(s.act >= 3 ? 0 : s.sprouts);
-    world.syncPlants(s.b);
-    world.updatePlants(dt, { moon: s.moonWatched });
-    world.update(dt);
-    if (s.act === 2 && night) audio.music(1); else audio.music(night ? 0.6 : 0);
-    // what is under the crosshair
-    if ((promptT -= dt) <= 0) {
-      promptT = 0.12;
-      const ndc = input.locked || mouseX < 0 ? { x: 0, y: 0 } : ndcAt(mouseX, mouseY);
-      const h = combat?.inArena() ? null : world.pick(s.up.legs ? 3.2 : 2.4, ndc);
-      const pr = h ? PROMPT[h.type] : '';
-      $('prompt').textContent = typeof pr === 'function' ? pr() : pr || '';
-      $('crosshair').classList.toggle('hot', !!h);
-      $('prompt').style.display = input.locked ? '' : 'none';
-      canvas.style.cursor = h ? 'pointer' : 'default';
-    }
-  }
-  // the bar and the panel
+  // upstairs numbers
   if ((uiT -= dt) <= 0) {
     uiT = 0.2;
-    $('petals').textContent = fmt(s.petals);
-    $('pps').textContent = `+${fmt(E.pps(s) + E.sproutPps(s))}/s`;
-    $('r-sap').hidden = s.act < 2; $('sap').textContent = fmt(s.sap); $('sps').textContent = E.sapRate(s) ? `+${fmt(E.sapRate(s), 2)}/s` : '';
-    $('r-seeds').hidden = !s.seedsTotal; $('seeds').textContent = fmt(s.seeds);
-    $('r-ash').hidden = s.act < 3; $('ash').textContent = fmt(s.ash);
-    $('r-sprouts').hidden = !s.sprouts || s.act >= 3; $('sproutn').textContent = s.sprouts;
-    $('r-petals').hidden = s.act >= 3;
-    if (playing) renderPanel(dirty); dirty = false;
-    body.classList.toggle('locked', input.locked);
+    $('bar').hidden = !!trip;
+    $('trip').hidden = !trip;
+    $('glimmer').textContent = fmt(s.glimmer);
+    const ir = E.idleRate(s); $('gps').textContent = ir ? `+${fmt(ir)}/s` : '';
+    $('r-amber').hidden = s.act < 2 && !s.amber; $('amber').textContent = fmt(s.amber);
+    $('r-dreams').hidden = !s.sleeps && !s.dreams; $('dreams').textContent = fmt(s.dreams);
+    renderBoard();
   }
+  // the real clock
+  if ((nightT -= dt) <= 0) {
+    nightT = 30; world.drawClock();
+    const n = isNight(); if (n !== night) { night = n; world.setSky(n); }
+    if (n && !s.seen['night' + new Date().toDateString()]) { s.seen['night' + new Date().toDateString()] = 1; log(S.nightText(s.act), 'bad', 10); }
+  }
+  // the sprites
+  if (!trip && (chatT -= dt) <= 0) { chatT = 35 + Math.random() * 40; if (E.lvl(s, 'sprites') || s.sleeps) { const L = s.act === 1 ? S.SPRITE_LINES : S.SPRITE_LINES_2; log(L[Math.floor(Math.random() * L.length)], '', 6); audio.giggle(); } }
   if (hintT > 0 && (hintT -= dt) <= 0) $('hint').classList.remove('show');
   if ((saveT -= dt) <= 0) { saveT = 10; save(); }
 }
 
+function tripFrame(dt, k) {
+  const t = trip;
+  t.atk -= dt; t.alt -= dt; t.flareT -= dt; t.comboT -= dt;
+  if (t.comboT <= 0) t.combo = 0;
+  // the lantern
+  const boss = t.floor >= LAST_FLOOR;
+  t.oil = Math.max(0, t.oil - dt);
+  const frac = t.oil / t.oilMax;
+  const light = t.oil > 0 ? world.setLantern(E.stat(s, 'radius'), frac, frac < 0.15 ? 0.4 : 0) : world.setLantern(E.stat(s, 'radius'), 0);
+  if (t.oil <= 0) {
+    t.dark += dt;
+    if (t.dark > 5) { log(S.BLACKOUT, 'bad', 8); endTrip('blackout'); return; }
+  }
+  // picking things up
+  for (const it of world.collect(E.stat(s, 'magnet'))) {
+    if (it.kind === 'glimmer') { t.glimmer += E.glimmerValue(s, t.floor); t.combo++; t.comboT = 1.2; audio.pick(t.combo); }
+    else { t.amber += E.amberValue(s, t.floor); audio.amber(); }
+  }
+  // braziers
+  for (const b of world.braziers) if (!b.lit && Math.hypot(b.x - world.player.x, b.z - world.player.z) < 1.4 && t.oil > 3) {
+    b.lit = true; b.fire.visible = true; b.light.intensity = 6; t.oil -= 3; audio.flare();
+    const left = world.braziers.filter((x) => !x.lit).length;
+    hint(left ? `${left} more` : 'Something below opens.', 2);
+    if (!left && world.stairsRing) world.stairsRing.material.color.set(0x9fe0c0);
+  }
+  // the things in the dark
+  const fighting = s.act >= 2;
+  const holding = input.held && fighting && E.stat(s, 'hatchet');
+  if (holding) attack();
+  const burn = fighting ? E.stat(s, 'burn') : 0;
+  const ev = hush.update(dt, { light: t.oil > 0 ? light : 0, oilFrac: frac, flare: t.flareT, burn, burnR: E.stat(s, 'burnR') * 0.9, dmg: E.stat(s, 'dmg'), armour: E.stat(s, 'armour'), fireflies: fighting ? E.stat(s, 'fireflies') : 0, thorns: 0 });
+  const burningNow = burn > 0 && hush.list.some((e) => Math.hypot(e.x - world.player.x, e.z - world.player.z) < light * E.stat(s, 'burnR') * 0.9);
+  if (burningNow !== burning) { burning = burningNow; audio.burn(burning); }
+  for (const kd of ev.kills) {
+    s.kills++; audio.squelch();
+    if (kd.boss) { ending(); return; }
+    const a = Math.max(1, Math.round(E.amberValue(s, Math.max(10, t.floor)) * 0.6));
+    t.amber += a;
+    t.oil = Math.min(t.oilMax, t.oil + E.stat(s, 'thirst'));
+  }
+  if (ev.hurt > 0) { t.hp -= ev.hurt; t.hurtT = 0.35; audio.hurt(); world.camera.rotation.z = (Math.random() - 0.5) * 0.1; }
+  t.hp = Math.min(t.hpMax, t.hp + E.stat(s, 'regen') * dt);
+  t.hurtT -= dt;
+  if (ev.caught || t.hp <= 0) { caught(); return; }
+  // heartbeat when they're close
+  if (ev.near < 6 && (heartT -= dt) <= 0) { heartT = 0.4 + ev.near * 0.12; audio.heart(Math.min(1, 1.6 - ev.near / 5)); }
+  if ((dripT -= dt) <= 0) { dripT = 1 + Math.random() * 4; audio.drip(); }
+  $('dim').style.opacity = t.hurtT > 0 ? 0.8 : s.act === 1 && ev.near < 3 ? (3 - ev.near) / 4 : t.oil <= 0 ? 0.6 : 0;
+  // boss taunts
+  if (boss && Math.random() < dt / 9) log(`"${S.BOSS_TAUNTS[Math.floor(Math.random() * S.BOSS_TAUNTS.length)]}"`, 'bad', 6);
+  // hud
+  $('floor').textContent = `Floor ${t.floor}`;
+  $('flares').textContent = t.flares ? `${t.flares} flare${t.flares > 1 ? 's' : ''} (F)` : '';
+  $('oilbar').style.width = frac * 100 + '%'; $('oiltxt').textContent = `${Math.ceil(t.oil)}s of oil`;
+  $('oilbar').parentElement.classList.toggle('low', frac < 0.2);
+  $('hpwrap').hidden = s.act < 2; $('hpbar').style.width = Math.max(0, t.hp / t.hpMax) * 100 + '%';
+  $('tg').textContent = fmt(t.glimmer); $('ta-wrap').hidden = !t.amber; $('ta').textContent = fmt(t.amber);
+  drawMap();
+  const cp = $('compass');
+  cp.hidden = !E.stat(s, 'compass') || !world.stairsPos;
+  if (!cp.hidden) { const dx = world.stairsPos.x - world.player.x, dz = world.stairsPos.z - world.player.z; const a = Math.atan2(-dx, -dz) - world.player.yaw; cp.firstElementChild.style.transform = `rotate(${-a}rad)`; }
+  void k;
+}
+
 // ---------------------------------------------------------------- time away
-let hiddenAt = 0;
-function cameBack(secs, quiet = false) {
+let hiddenAt = 0, last = performance.now();
+function cameBack(secs) {
   if (secs < 5) return;
   const got = E.offline(s, secs);
-  if (secs < 60 || quiet) return;
-  const text = S.awayText(s.act, secs, fmt(got.petals));
-  if (s.up.sight) log(text, s.act >= 2 ? 'bad' : 'mother', 14);
-  else { const p = document.createElement('p'); p.textContent = text; $('darklog').appendChild(p); }
+  if (secs >= 60 && got > 0) log(S.awayText(s.act, secs, fmt(got)), s.act === 1 ? 'nan' : 'bad', 14);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); save(); }
@@ -604,45 +543,34 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('pagehide', save);
 
-// ---------------------------------------------------------------- start
-let last = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   try { frame(dt); } catch (e) { console.error(e); }
 }
 function boot() {
-  applyWorld();
+  applyAct();
+  if (s.flags.pending) { E.gain(s, s.flags.pending.g || 0); s.amber += Math.floor(s.flags.pending.a || 0); delete s.flags.pending; log('You must have dozed off down there. You woke up in bed, holding some of what you found.', 'bad', 9); }
   const away = (Date.now() - (s.lastSeen || Date.now())) / 1000;
-  if (!world) {
-    startDark(['Something is wrong with your eyes.', 'This game needs WebGL, which this browser has turned off.']);
-    return;
-  }
-  if (s.flags.rewake) {
-    delete s.flags.rewake;
-    const lines = S.REWAKE[Math.min(s.replants, S.REWAKE.length - 1)];
-    if (s.up.sight) { body.classList.remove('sight'); darkLines(lines, () => darkButton('Open your eyes', () => { reveal(); save(); }), 1900); }
-    else startDark(lines);
-  } else if (!s.up.sight) {
-    startDark(s.totalPetals > 0 ? ['You are still here.', 'The flower is still here.'] : S.INTRO);
-  } else if (s.act === 1 && s.composted >= 3) {
-    reveal(); setTimeout(crash1, 1500);
+  if (!world) { darkLines(['Something is wrong with your eyes.', 'This game needs WebGL, which this browser has turned off.'], () => {}); return; }
+  world.goHub(); world.setSky(night);
+  if (!s.seen.intro) {
+    darkLines(S.INTRO, () => darkButton('Go inside', () => { s.seen.intro = 1; input.enabled = true; audio.init(); audio.setMode('hub'); hint('Click to look around · WASD to walk · E to use', 6); save(); }), 2300);
   } else {
-    reveal();
-    if (s.act >= 3 && s.flags.ended) hint('The garden is quiet.', 4);
+    $('dark').classList.add('gone'); input.enabled = true;
+    if (s.act === 1 && s.best >= 10) setTimeout(crash1, 1000);
+    if (s.flags.unread) log('There\'s a letter on the table.', 'nan', 7);
   }
   cameBack(away);
-  if (s.act >= 3) setTab('ash');
-  renderPanel(true);
+  storyChecks();
   requestAnimationFrame(loop);
 }
 boot();
+addEventListener('pointerdown', () => audio.init(), { once: true });
 
 // for testing
 window.__game = {
-  get s() { return s; }, E, get world() { return world; }, get combat() { return combat; }, audio,
-  give(p = 1e6, sap = 0) { E.gain(s, p); s.sap += sap; dirty = true; },
-  buy(id) { const ok = E.buyUpgrade(s, id); if (ok) applyUpgrade(id); dirty = true; return ok; },
-  crash1, crash2, save, frame, doClick, setTab,
+  get s() { return s; }, E, get world() { return world; }, hush, audio, get trip() { return trip; },
+  give(g = 1e6, a = 0, d = 0) { E.gain(s, g); s.amber += a; s.dreams += d; },
+  startTrip, enterFloor, endTrip, use, openBoard, closeBoard, crash1, crash2, save, toWorld,
 };
-void B;

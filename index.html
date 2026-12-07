@@ -3,64 +3,54 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#fff8ec" />
-  <title>Bloomhaven</title>
+  <meta name="theme-color" content="#2a1e1a" />
+  <title>Mossbottom</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
 </head>
-<body class="act1 blind">
+<body class="act1">
   <canvas id="view"></canvas>
-  <div id="tint"></div>
   <div id="vignette"></div>
+  <div id="dim"></div>
 
-  <!-- before you can see -->
-  <div id="dark">
-    <div id="darklog"></div>
-    <button id="bigwater" class="big" hidden>Water the flower</button>
-    <div id="darkcount"></div>
-  </div>
-
-  <div id="hud" hidden>
+  <div id="hud">
     <div id="crosshair"></div>
     <div id="prompt"></div>
-    <div id="hp" hidden><div></div></div>
     <div id="hint"></div>
+    <div id="clicktolook" hidden>Click to look around</div>
   </div>
 
+  <!-- upstairs -->
   <div id="bar">
-    <div class="res" id="r-petals"><b id="petals">0</b> petals <small id="pps"></small></div>
-    <div class="res" id="r-sap" hidden><b id="sap">0</b> sap <small id="sps"></small></div>
-    <div class="res" id="r-seeds" hidden><b id="seeds">0</b> seeds</div>
-    <div class="res" id="r-ash" hidden><b id="ash">0</b> ash</div>
-    <div class="res" id="r-sprouts" hidden><b id="sproutn">0</b> sprouts</div>
+    <div class="res"><b id="glimmer">0</b> glimmer <small id="gps"></small></div>
+    <div class="res amber" id="r-amber" hidden><b id="amber">0</b> amber</div>
+    <div class="res dream" id="r-dreams" hidden><b id="dreams">0</b> dreams</div>
   </div>
 
-  <aside id="panel" hidden>
-    <nav id="tabs">
-      <button data-tab="grow" class="on">Grow</button>
-      <button data-tab="upgrades">Upgrades</button>
-      <button data-tab="heirlooms" hidden>Heirlooms</button>
-      <button data-tab="ash" hidden>Arsenal</button>
-      <button data-tab="journal">Journal</button>
-    </nav>
-    <div id="tab-grow" class="tab"></div>
-    <div id="tab-upgrades" class="tab" hidden></div>
-    <div id="tab-heirlooms" class="tab" hidden></div>
-    <div id="tab-ash" class="tab" hidden></div>
-    <div id="tab-journal" class="tab" hidden></div>
-    <div id="panelfoot">
-      <label class="toggle" id="compostctl" hidden><input type="checkbox" id="compostOn" checked /> Compost sprouts</label>
-      <button id="replant" class="wide" hidden>Replant</button>
-      <div class="foot-row">
-        <button id="settingsbtn" class="small">Settings</button>
-        <span id="savetxt"></span>
-      </div>
-    </div>
-  </aside>
-  <button id="paneltoggle" hidden>Shop</button>
+  <!-- downstairs -->
+  <div id="trip" hidden>
+    <div class="row"><span id="floor">Floor 1</span><span id="flares"></span></div>
+    <div class="meter oil"><div id="oilbar"></div><span id="oiltxt"></span></div>
+    <div class="meter hp" id="hpwrap" hidden><div id="hpbar"></div></div>
+    <div class="row"><span><b id="tg">0</b> glimmer</span><span id="ta-wrap" hidden><b id="ta">0</b> amber</span></div>
+  </div>
+  <canvas id="minimap" width="170" height="170" hidden></canvas>
+  <div id="compass" hidden><div></div></div>
 
   <div id="log"></div>
+
+  <!-- the board -->
+  <div id="board" hidden>
+    <div id="boardtop">
+      <div class="title">Nan's board</div>
+      <div class="wallet"><span><b id="bg">0</b> glimmer</span><span id="ba-w"><b id="ba">0</b> amber</span><span id="bd-w"><b id="bd">0</b> dreams</span></div>
+      <button id="boardclose">Back (Esc)</button>
+    </div>
+    <div id="treewrap"><div id="tree"><svg id="lines"></svg></div></div>
+    <div id="tip" hidden></div>
+    <div id="boardfoot">Click to pin it up. Shift-click for up to ten. Drag to look around the board.</div>
+  </div>
 
   <div id="paper" class="modal" hidden><div class="sheet"><div id="papertext"></div><button class="close">Put it down</button></div></div>
   <div id="dial" class="modal" hidden><div class="sheet">
@@ -74,9 +64,12 @@
     <label>Look sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
     <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
     <label>Graphics <select id="quality"><option value="high">High</option><option value="low">Low</option></select></label>
-    <p class="small">Your garden saves itself.</p>
+    <p class="small">The game saves itself. <span id="savetxt"></span></p>
     <div class="buttons"><button id="wipe" class="danger">Start over completely</button><button class="close">Back</button></div>
   </div></div>
+  <button id="settingsbtn" title="Settings">⚙</button>
+
+  <div id="dark"><div id="darklog"></div></div>
 
   <div id="touch"><div class="stick"><div class="knob"></div></div>
     <button data-btn="use" class="tb use">●</button>
