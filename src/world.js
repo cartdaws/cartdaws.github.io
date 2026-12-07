@@ -858,6 +858,13 @@ export class World {
     const m = Math.hypot(mx, mz); p.bob += m * 2.6; return m;
   }
   inside(x = this.player.x, z = this.player.z) { return x > -8 && x < 8 && z > -16 && z < 0.1; }
+  // under a roof: the clinic, its awning, or a house (weather stops here)
+  covered(x, y, z) {
+    if (y < 3.6 && x > -8.7 && x < 8.7 && z > -16.7 && z < 0.7) return true;
+    if (y < 2.95 && x > -1.8 && x < 1.8 && z > 0.1 && z < 1.6) return true;
+    if (y < 5.45) for (const { h } of this.houses) if (Math.abs(x - h.position.x) < 3.8 && Math.abs(z - h.position.z) < 3.4) return true;
+    return false;
+  }
 
   // ------------------------------------------------ things to pick up
   spawnItem(kind) {
@@ -959,7 +966,12 @@ export class World {
     for (const sw of this.swings) sw.rotation.x = Math.sin(t * 1.4 + sw.position.x * 3) * (this.act >= 3 ? 0.6 : 0.12);
     if (this.snow) {
       const a = this.snow.geometry.attributes.position;
-      for (let k = 0; k < a.count; k++) { let x = a.getX(k), y = a.getY(k) - dt * 0.8, z = a.getZ(k); if (y < 0) y = 10; if (x - p.x > 20) x -= 40; if (x - p.x < -20) x += 40; if (z - p.z > 20) z -= 40; if (z - p.z < -20) z += 40; a.setXYZ(k, x + Math.sin(t + k) * dt * 0.2, y, z); }
+      for (let k = 0; k < a.count; k++) {
+        let x = a.getX(k), y = a.getY(k) - dt * 0.8, z = a.getZ(k);
+        if (x - p.x > 20) x -= 40; if (x - p.x < -20) x += 40; if (z - p.z > 20) z -= 40; if (z - p.z < -20) z += 40;
+        if (y < 0 || this.covered(x, y, z)) y = 10;
+        a.setXYZ(k, x + Math.sin(t + k) * dt * 0.2, y, z);
+      }
       a.needsUpdate = true;
     }
     for (let i = 0; i < this.pN; i++) {
