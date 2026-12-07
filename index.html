@@ -35,6 +35,7 @@
     <div id="mood" hidden><div class="meter"><div id="moodbar"></div></div><span id="moodtxt"></span></div>
   </div>
 
+  <div id="bubbles"></div>
   <div id="log"></div>
 
   <div id="board" hidden>
@@ -56,10 +57,23 @@
     <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
     <label>Graphics <select id="quality"><option value="high">High</option><option value="low">Low</option></select></label>
     <p class="small"><span id="controls">WASD to walk, Shift to hurry, E to use, Tab for the clinic plan.</span> The game saves itself, and the clinic keeps running while you're away. <span id="savetxt"></span></p>
-    <div class="buttons"><button id="wipe" class="danger">Start over completely</button><button class="close">Back</button></div>
+    <div class="buttons"><button id="cheatsbtn">Cheats</button><button id="wipe" class="danger">Start over completely</button><button class="close">Back</button></div>
+  </div></div>
+  <div id="files" class="modal" hidden><div class="sheet wide">
+    <h3 id="filestitle">Neighbours</h3>
+    <p class="small" id="filesub"></p>
+    <div id="filelist"></div>
+    <div class="buttons"><button class="close">Back</button></div>
+  </div></div>
+  <div id="cheats" class="modal" hidden><div class="sheet">
+    <h3>Cheats</h3>
+    <div class="cheatgrid" id="cheatgrid"></div>
+    <p class="small" id="cheatnote">Press ` to open this any time.</p>
+    <div class="buttons"><button class="close">Back</button></div>
   </div></div>
   <button id="settingsbtn" title="Settings" aria-label="Settings">⚙</button>
   <button id="planbtn" title="Clinic plan (Tab)">Plan</button>
+  <button id="filesbtn" title="Files (F)">Files</button>
 
   <div id="dark"><div id="darklog"></div></div>
 

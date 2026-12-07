@@ -57,6 +57,7 @@ body.act3 #log p.say { background: rgba(232, 220, 208, 0.92); color: #4a0a10; bo
 
 #settingsbtn { position: fixed; right: 12px; top: 12px; z-index: 6; width: 38px; height: 38px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line); font-size: 18px; }
 #planbtn { position: fixed; right: 58px; top: 12px; z-index: 6; height: 38px; padding: 0 14px; border-radius: 19px; background: var(--panel); border: 2px solid var(--line); font-size: 15px; }
+#filesbtn { position: fixed; right: 132px; top: 12px; z-index: 6; height: 38px; padding: 0 14px; border-radius: 19px; background: var(--panel); border: 2px solid var(--line); font-size: 15px; }
 #goal { color: var(--gold); }
 #goal::before { content: '★ '; }
 
@@ -151,3 +152,45 @@ body.touch #clicktolook { display: none; }
   .wallet { order: 3; flex-basis: 100%; font-size: 13px; gap: 10px; }
   #hint { font-size: 15px; top: 24%; }
 }
+
+/* speech bubbles over people's heads */
+#bubbles { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+.bubble { position: absolute; left: 0; top: 0; max-width: 230px; padding: 6px 11px 7px; background: #fffaf2; color: #4a3438; border: 2px solid #e8b8c0; border-radius: 14px; font: 500 14px/1.25 Fredoka, sans-serif; box-shadow: 0 3px 0 rgba(90, 40, 50, 0.12); transform-origin: 50% 100%; white-space: normal; text-align: center; will-change: transform; animation: bubin 0.25s ease-out; }
+.bubble::after { content: ''; position: absolute; left: 50%; bottom: -8px; margin-left: -7px; border: 7px solid transparent; border-top-color: #e8b8c0; border-bottom: 0; }
+.bubble b { display: block; font: 600 10px Fredoka, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #c0607a; margin-bottom: 1px; }
+.bubble.shout { font-weight: 700; border-color: #e06070; background: #fff4f0; }
+.bubble.whisper { font-style: italic; opacity: 0.85; background: #f6f0ea; border-color: #c8bcb4; }
+.bubble.pale { background: #eeece8; color: #6a6a6a; border-color: #c8c8c4; }
+.bubble.pale b { color: #8a8a8a; }
+body.act3 .bubble { background: #ece2d8; color: #3a1a1c; border-color: #9a6a6a; }
+body.act3 .bubble b { color: #7a2020; }
+@keyframes bubin { from { opacity: 0; margin-top: 8px; } }
+
+/* the files */
+.sheet.wide { max-width: 760px; width: 94vw; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+#filelist { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; padding: 4px 2px 8px; -webkit-overflow-scrolling: touch; }
+.file { display: flex; gap: 10px; align-items: flex-start; background: rgba(255, 255, 255, 0.6); border: 2px solid var(--line); border-radius: 12px; padding: 8px; text-align: left; }
+.file img { width: 64px; height: 64px; border-radius: 10px; flex: none; background: #eee; border: 2px solid rgba(0, 0, 0, 0.08); }
+.file h4 { margin: 0 0 2px; font: 600 16px Fredoka, sans-serif; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.file p { margin: 0 0 3px; font-size: 13px; }
+.file .meta { font-size: 11px; opacity: 0.7; }
+.file ul { margin: 4px 0 0; padding-left: 16px; font-size: 12px; font-style: italic; opacity: 0.85; }
+.file .chip { font: 500 10px Fredoka, sans-serif; padding: 1px 7px; border-radius: 9px; background: #d8f0dc; color: #2a6a3a; text-transform: uppercase; letter-spacing: 0.05em; }
+.file.st-clinic .chip { background: #ffe8b0; color: #7a5a10; }
+.file.st-pale .chip { background: #e4e4e0; color: #666; }
+.file.st-missing .chip { background: #3a2a2a; color: #f0d0d0; }
+.file.st-fled .chip { background: #f4d0d0; color: #8a2020; }
+.file.st-missing img { filter: grayscale(1) brightness(0.8); }
+.file.st-pale img { filter: saturate(0.3); }
+.file.unmet { opacity: 0.6; }
+
+/* cheats */
+.cheatgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 6px 0; }
+.cheatgrid button { padding: 8px 6px; font-size: 13px; }
+.cheatgrid h5 { grid-column: 1 / -1; margin: 6px 0 0; font: 600 12px Fredoka, sans-serif; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
+.cheatgrid button.on { outline: 3px solid var(--gold); }
+body.touch .bubble { max-width: 170px; font-size: 12px; padding: 4px 9px 5px; border-radius: 12px; }
+body.touch .bubble b { font-size: 9px; }
+body.act3 .file { background: rgba(255, 240, 230, 0.06); border-color: rgba(240, 200, 190, 0.18); }
+body.act3 .file.unmet { opacity: 0.75; }
+body.act3 .file img { border-color: rgba(255, 255, 255, 0.1); }

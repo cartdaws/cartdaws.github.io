@@ -187,7 +187,7 @@ export class World {
     this.scene = new THREE.Scene(); this.scene.add(this.camera);
     this.town = town; this.solids = []; this.pickables = []; this.items = []; this.fields = {}; this.raised = [];
     this.pal = [
-      { name: 'snow', ground: 0xf2f4fa, gdots: ['#e4e8f2', '#ffffff', '#dfe6ee'], top: 0x8cc4ec, bot: 0xe2eef8, leaf: 0x3a6a5a, snow: true, house: [0xf6c4cc, 0xbfe6d6, 0xf6e3a8, 0xc8d8f6], tree: 'pine' },
+      { name: 'spring', ground: 0x8cc46a, gdots: ['#7ab45a', '#a0d47a', '#9ccc70', '#f6f0a0', '#ffffff', '#f6b0c8'], top: 0x7cc0f0, bot: 0xe8f6f0, leaf: 0x5aa85a, snow: false, bloom: true, house: [0xf6c4cc, 0xbfe6d6, 0xf6e3a8, 0xc8d8f6], tree: 'blossom' },
       { name: 'autumn', ground: 0x9aa86a, gdots: ['#8a9a5a', '#b0b878', '#c89a4a'], top: 0xa8c8e0, bot: 0xf2dcc0, leaf: 0xd8803a, snow: false, house: [0xe8b890, 0xd8c8a0, 0xc8a8a0, 0xb8c8a8], tree: 'round' },
       { name: 'grey', ground: 0x6a7a6a, gdots: ['#5a6a5a', '#7a8a78', '#6a6a60'], top: 0x8a949c, bot: 0xb8bcc0, leaf: 0x4a5a4a, snow: false, house: [0xa8a49a, 0x9aa0a4, 0xb0a090, 0x8a9490], tree: 'pine' },
       { name: 'dead', ground: 0x8a8070, gdots: ['#7a7060', '#9a8a78', '#6a6050'], top: 0x5a5250, bot: 0x8a7a70, leaf: 0x3a3a30, snow: false, house: [0x8a8078, 0x7a7470, 0x908070, 0x706a68], tree: 'bare' },
@@ -583,6 +583,7 @@ export class World {
     // trees
     const trunk = toon(0x7a5a3a), leaf = toon(P.leaf), leaf2 = toon(new THREE.Color(P.leaf).multiplyScalar(0.8).getHex());
     this.leafMat = leaf;
+    this.blossomMat = toon(0xf6b8cc); this.blossomMat2 = toon(0xfcd8e2);
     const tree = (x, z, s = 1) => {
       const t = new THREE.Group(); t.position.set(x, 0, z); t.scale.setScalar(s); t.rotation.y = rnd() * 6; S.add(t);
       if (P.tree === 'pine') {
@@ -592,6 +593,10 @@ export class World {
           add(t, new THREE.ConeGeometry(R, 1.5, 9), k % 2 ? leaf2 : leaf, 0, y, 0);
           if (P.snow) { const f = k === 2 ? 0.42 : 0.3; add(t, new THREE.ConeGeometry(R * f + 0.02, 1.5 * f, 9), M.white, 0, y + 0.75 - 1.5 * f / 2 + 0.03, 0); }
         }
+      } else if (P.tree === 'blossom') {
+        add(t, cyl(0.13, 0.2, 1.7, 7), trunk, 0, 0.85, 0);
+        const pink = rnd() < 0.55;
+        for (const [a, b, c2, r] of [[0, 2.3, 0, 0.95], [0.55, 2.05, 0.2, 0.65], [-0.45, 2.1, -0.3, 0.7], [0.1, 2.8, -0.1, 0.6], [-0.2, 2.5, 0.45, 0.55]]) add(t, sph(r, 10, 8), pink ? (r > 0.8 ? this.blossomMat : this.blossomMat2) : r > 0.8 ? leaf : leaf2, a, b, c2);
       } else if (P.tree === 'round') {
         add(t, cyl(0.14, 0.2, 1.8, 7), trunk, 0, 0.9, 0);
         for (const [a, b, c2, r] of [[0, 2.4, 0, 1.0], [0.55, 2.1, 0.2, 0.7], [-0.45, 2.15, -0.3, 0.75], [0.1, 2.9, -0.1, 0.65]]) add(t, sph(r, 10, 8), r > 0.8 ? leaf : leaf2, a, b, c2);
@@ -621,20 +626,37 @@ export class World {
     add(S, rbox(3.1, 0.15, 2.1, 0.05), toon(0xe0c8a0), 14.5, 0.075, 3.8); add(S, box(2.8, 0.01, 1.8), toon(0xf0dca8), 14.5, 0.152, 3.8);
     add(S, cyl(0.15, 0.2, 0.2, 8), toon(0xff8ab0), 14.0, 0.257, 3.6); add(S, box(0.04, 0.2, 0.04), toon(0x7ac4c0), 15.1, 0.23, 4.0).rotation.z = 0.5;
     this.solid(13.0, 2.8, 16.0, 4.8);
-    // a snowman, in the snow
-    if (P.snow) {
-      const sm = this.snowman = keep(new THREE.Group()); sm.position.set(-19, 0, 1.8); g.add(sm);
-      add(sm, sph(0.45, 14, 10), M.white, 0, 0.36, 0); add(sm, sph(0.33, 14, 10), M.white, 0, 0.98, 0);
-      const head = this.snowHead = add(sm, sph(0.23, 14, 10), M.white, 0, 1.45, 0);
-      for (const s of [-1, 1]) { add(head, sph(0.03, 6, 4), M.dark, s * 0.08, 0.05, 0.2); const arm = add(sm, cyl(0.015, 0.02, 0.6, 5), M.woodD, s * 0.48, 1.08, 0); arm.rotation.z = -s * 1.0; }
-      this.snowNose = add(head, new THREE.ConeGeometry(0.035, 0.2, 8), toon(0xff8a30), 0, 0.0, 0.3); this.snowNose.rotation.x = Math.PI / 2;
-      for (let k = 0; k < 5; k++) { const a = Math.PI * (1.2 + k * 0.15); add(head, sph(0.018, 5, 4), M.dark, Math.cos(a) * 0.1, -0.05 + Math.sin(a) * 0.04, 0.2); }
-      add(sm, new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.pink, 0, 1.25, 0).rotation.x = Math.PI / 2;
-      this.solid(-19.45, 1.35, -18.55, 2.25);
-      for (let k = 0; k < 20; k++) { const x = -30 + rnd() * 60; if (Math.abs(x) < 3) continue; const p = add(S, sph(0.4 + rnd() * 0.5, 9, 6), M.white, x, 0, 5.4 + rnd() * 0.3); p.scale.y = 0.35; }
-    } else this.snowman = null;
+    // a round flower bed on the green, with the town's pride and joy in it
+    this.bloom = null;
+    if (P.bloom) {
+      const bd = keep(new THREE.Group()); bd.position.set(-19, 0, 2.2); g.add(bd);
+      const bs = new THREE.Group(); bd.add(bs);
+      add(bs, cyl(1.15, 1.2, 0.28, 24), toon(0xd8d0c4), 0, 0.14, 0); add(bs, cyl(1.02, 1.02, 0.02, 24), M.soil, 0, 0.28, 0);
+      const sg = new THREE.Group(); sg.position.set(0, 0, 1.25); bs.add(sg);
+      add(sg, cyl(0.03, 0.03, 0.8, 6), M.woodD, -0.35, 0.4, 0); add(sg, cyl(0.03, 0.03, 0.8, 6), M.woodD, 0.35, 0.4, 0);
+      this.bloomSign = canvasTex(256, 96, () => {});
+      add(sg, rbox(0.9, 0.36, 0.04, 0.015), M.white, 0, 0.72, 0); add(sg, box(0.84, 0.3, 0.005), toon(0xffffff, { map: this.bloomSign }), 0, 0.72, 0.022);
+      mergeStatic(bs);
+      this.bloomMat = toon(0xffffff, { vertexColors: true });
+      const tp = new Parts();
+      for (let ring = 0; ring < 3; ring++) {
+        const n = [7, 13, 19][ring], rr = [0.25, 0.55, 0.85][ring];
+        for (let k = 0; k < n; k++) {
+          const a = k / n * Math.PI * 2 + ring * 0.3, x = Math.cos(a) * rr, z = Math.sin(a) * rr, c = [0xe0304a, 0xffd040, 0xff8ab0, 0xb070e0, 0xffffff, 0xff7a30][(k + ring * 2) % 6];
+          tp.add(cyl(0.008, 0.008, 0.3, 4), 0x4a8a3a, x, 0.43, z);
+          tp.add(cyl(0.045, 0.028, 0.08, 7), c, x, 0.6, z);
+          tp.add(sph(0.03, 5, 3), 0x5aa04a, x + 0.03, 0.36, z, 0, 0, 0.6, 1.6, 0.4, 0.8);
+        }
+      }
+      this.bloomTulips = tp.mesh(this.bloomMat); this.bloomTulips.position.y = 0; bd.add(this.bloomTulips);
+      this.solid(-20.2, 1.0, -17.8, 3.6);
+      this.drawBloomSign(this.townName || '');
+      this.bloom = bd;
+    }
+    this.snowman = null;
     // benches, a hydrant, bins
-    for (const x of [-20, -8, 12]) { const b = new THREE.Group(); b.position.set(x, 0, 5.0); S.add(b); add(b, rbox(1.6, 0.06, 0.45, 0.02), M.wood, 0, 0.45, 0); add(b, rbox(1.6, 0.36, 0.05, 0.02), M.wood, 0, 0.72, -0.21); for (const s of [-0.7, 0.7]) { add(b, box(0.06, 0.42, 0.06), M.dark, s, 0.21, 0.15); add(b, box(0.06, 0.9, 0.06), M.dark, s, 0.45, -0.18); } this.solid(x - 0.8, 4.75, x + 0.8, 5.25); }
+    this.benches = [];
+    for (const x of [-20, -8, 12]) { this.benches.push({ x, z: 5.0, seats: [-0.42, 0.42].map((o) => ({ x: x + o, z: 5.04, yaw: 0, top: 0.48, taken: null, front: { x: x + o, z: 5.7 } })) }); const b = new THREE.Group(); b.position.set(x, 0, 5.0); S.add(b); add(b, rbox(1.6, 0.06, 0.45, 0.02), M.wood, 0, 0.45, 0); add(b, rbox(1.6, 0.36, 0.05, 0.02), M.wood, 0, 0.72, -0.21); for (const s of [-0.7, 0.7]) { add(b, box(0.06, 0.42, 0.06), M.dark, s, 0.21, 0.15); add(b, box(0.06, 0.9, 0.06), M.dark, s, 0.45, -0.18); } this.solid(x - 0.8, 4.75, x + 0.8, 5.25); }
     const hy = new THREE.Group(); hy.position.set(5.6, 0.12, 6.5); S.add(hy); add(hy, cyl(0.12, 0.14, 0.55, 12), toon(0xd83a3a), 0, 0.275, 0); add(hy, sph(0.13, 12, 8), toon(0xd83a3a), 0, 0.55, 0).scale.y = 0.7; for (const s of [-1, 1]) add(hy, cyl(0.05, 0.05, 0.12, 8), toon(0xd83a3a), s * 0.15, 0.38, 0).rotation.z = Math.PI / 2; add(hy, cyl(0.17, 0.17, 0.04, 12), toon(0xd83a3a), 0, 0.02, 0);
     this.solid(5.4, 6.3, 5.8, 6.7);
     for (const [x, z] of [[-5.6, 6.5], [14, 6.5], [-16, 13.6]]) { const bn = new THREE.Group(); bn.position.set(x, 0.12, z); S.add(bn); add(bn, cyl(0.24, 0.2, 0.7, 12), toon(0x5a8a6a), 0, 0.35, 0); add(bn, cyl(0.27, 0.27, 0.06, 12), toon(0x4a7a5a), 0, 0.72, 0); this.solid(x - 0.25, z - 0.25, x + 0.25, z + 0.25); }
@@ -687,11 +709,39 @@ export class World {
     mergeStatic(van);
     this.pickable(van, { type: 'van' }); van.visible = false;
     mergeStatic(S);
+    // wildflowers in the grass
+    this.flowerMat = toon(0xffffff, { vertexColors: true });
+    if (P.bloom || P.name === 'autumn') {
+      const fp = new Parts(), n = P.bloom ? 900 : 260;
+      const cols = P.bloom ? [0xffffff, 0xfff2a0, 0xffd040, 0xff8ab0, 0xb8a0ff, 0xf6f0ff, 0xff6a6a, 0x8ac0ff] : [0xd8a050, 0xc87a40, 0xe8d090];
+      const grass = (x, z) => !(z > 5.4 && z < 14.4) && !(Math.abs(x) < 2.8 && z > 12) && !(x > -9 && x < 9 && z > -17 && z < 1.8) && !(Math.abs(x) < 1.3 && z < 6.5) && this.free(x, z, 0.12);
+      let made = 0;
+      for (let tries = 0; made < n && tries < n * 6; tries++) {
+        const cx = -30 + rnd() * 60, cz = -16 + rnd() * 60;
+        if (!grass(cx, cz)) continue;
+        const k = 1 + Math.floor(rnd() * 4), c = cols[Math.floor(rnd() * cols.length)];
+        for (let j = 0; j < k && made < n; j++) {
+          const x = cx + (rnd() - 0.5) * 0.5, z = cz + (rnd() - 0.5) * 0.5; if (!grass(x, z)) continue;
+          const h = 0.1 + rnd() * 0.14;
+          fp.add(cyl(0.006, 0.006, h, 3), 0x4a8a3a, x, h / 2, z);
+          if (rnd() < 0.3) fp.add(cyl(0.032, 0.02, 0.05, 6), c, x, h + 0.02, z);
+          else { fp.add(sph(0.026, 5, 3), c, x, h + 0.01, z, 0, 0, 0, 1.25, 0.45, 1.25); fp.add(sph(0.011, 4, 3), 0xffc020, x, h + 0.022, z); }
+          made++;
+        }
+      }
+      // and borders of flowers along the house fronts
+      for (const H of this.houses) for (const s2 of [-1, 1]) for (let k = 0; k < 9; k++) {
+        const x = H.x + s2 * (1.3 + k * 0.24), z = H.z - 3 - 1.02 + (k % 2) * 0.08, c = cols[(k + H.i) % cols.length];
+        fp.add(cyl(0.007, 0.007, 0.3, 3), 0x4a8a3a, x, 0.15, z); fp.add(sph(0.04, 6, 4), c, x, 0.32, z, 0, 0, 0, 1, 0.6, 1);
+      }
+      if (fp.list.length) S.add(fp.mesh(this.flowerMat));
+    }
     // falling snow, in the first town
-    if (P.snow) {
-      const n = 700, pos = new Float32Array(n * 3);
+    if (P.snow || P.bloom) {
+      const n = P.bloom ? 220 : 700, pos = new Float32Array(n * 3);
       for (let k = 0; k < n; k++) { pos[k * 3] = (rnd() - 0.5) * 40; pos[k * 3 + 1] = rnd() * 10; pos[k * 3 + 2] = (rnd() - 0.5) * 40; }
-      this.snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xffffff, size: 0.07, map: softDot, transparent: true, depthWrite: false }));
+      this.fall = P.bloom ? 0.35 : 0.8;
+      this.snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: P.bloom ? 0xffc8d8 : 0xffffff, size: P.bloom ? 0.06 : 0.07, map: softDot, transparent: true, depthWrite: false }));
       this.snow.frustumCulled = false; g.add(this.snow);
     } else this.snow = null;
     // where things turn up
@@ -704,7 +754,11 @@ export class World {
     // where townsfolk stroll: a loop along the pavements
     this.walkLoop = [[-28, 7], [-10, 7], [-3, 7], [3, 7], [12, 7], [28, 7], [28, 13], [12, 13], [3, 13], [-3, 13], [-12, 13], [-28, 13]];
   }
+  drawBloomSign(name) {
+    this.bloomSign?.redraw((c, w, h) => { c.fillStyle = '#fffaf2'; c.fillRect(0, 0, w, h); c.fillStyle = '#4a8a5a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold 30px Fredoka, sans-serif'; c.fillText(name || 'Our town', w / 2, 34); c.fillStyle = '#e0607a'; c.font = '600 24px Fredoka, sans-serif'; c.fillText('in Bloom', w / 2, 70); });
+  }
   setTownName(name) {
+    this.townName = name; this.drawBloomSign(name);
     this.townSignTex?.redraw((c, w, h) => { c.fillStyle = '#fffaf2'; c.fillRect(0, 0, w, h); c.fillStyle = '#3a6a5a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '600 22px Fredoka, sans-serif'; c.fillText('You are leaving', w / 2, 30); c.font = 'bold 38px Fredoka, sans-serif'; c.fillText(name, w / 2, 70); c.font = '600 20px Fredoka, sans-serif'; c.fillText('Come back soon!', w / 2, 106); });
   }
 
@@ -718,12 +772,15 @@ export class World {
     if (this.pal.snow) { const sr = new THREE.Mesh(new THREE.CylinderGeometry(0.01 * 0.525, 2.6, 2.2 * 2.6 / 4.95, 4, 1), M.white); sr.position.set(0, Hh + 0.01 + 2.2 * (1 - 2.6 / 4.95) + 0.03 + 1.1 * 2.6 / 4.95, 0); sr.rotation.y = Math.PI / 4; sr.scale.set(1.06, 1, 0.92); h.add(sr); }
     add(h, box(0.6, 1.5, 0.6), toon(0x9a5a4a), 1.8, Hh + 1.35, 0.8); add(h, box(0.7, 0.1, 0.7), toon(0x7a4a3a), 1.8, Hh + 2.12, 0.8);
     // a door with a frame, a step, a path
-    add(h, box(1.1, 2.1, 0.08), toon([0x6a4a3a, 0xe0607a, 0x3a6a8a, 0x4a7a4a][i]), 0, 1.3, front - 0.04);
+    const doorway = keep(add(h, box(1.06, 2.06, 0.006), basic(0x2a2220), 0, 1.28, front - 0.004));
+    const hinge = keep(new THREE.Group()); hinge.position.set(-0.55, 0, front - 0.04); h.add(hinge);
+    add(hinge, box(1.1, 2.1, 0.08), toon([0x6a4a3a, 0xe0607a, 0x3a6a8a, 0x4a7a4a][i]), 0.55, 1.3, 0);
+    add(hinge, sph(0.05, 8, 6), M.brass, 0.93, 1.25, -0.07);
     add(h, box(1.3, 0.1, 0.12), M.white, 0, 2.4, front - 0.06); for (const s of [-1, 1]) add(h, box(0.1, 2.1, 0.12), M.white, s * 0.6, 1.35, front - 0.06);
-    add(h, sph(0.05, 8, 6), M.brass, 0.38, 1.25, front - 0.11);
     add(h, rbox(1.6, 0.25, 0.9, 0.03), toon(0xd8d4cc), 0, 0.125, front - 0.45);
     add(h, box(1.2, 0.03, 1.4), toon(0xd8d4cc), 0, 0.015, front - 1.6);
     this.raise(x - 0.6, z + front - 2.3, x + 0.6, z + front - 0.9, 0.03);
+    this.raise(x - 0.8, z + front - 0.9, x + 0.8, z + front + 0.4, 0.25);
     // windows, each with its own glass so it can light up
     const windows = [];
     for (const [wx, wy] of [[-2.2, 1.45], [2.2, 1.45], [-2.2, 2.55], [2.2, 2.55]]) {
@@ -740,7 +797,41 @@ export class World {
     add(mb, cyl(0.04, 0.04, 1.0, 6), M.woodD, 0, 0.5, 0); add(mb, rbox(0.22, 0.24, 0.42, 0.06), toon([0x3a6a8a, 0xe0607a, 0x6a6a6a, 0x4a7a4a][i]), 0, 1.1, 0); add(mb, box(0.02, 0.18, 0.04), toon(0xd83a3a), 0.12, 1.2, 0.1);
     this.solid(x + 0.95, z + front - 2.15, x + 1.25, z + front - 1.85);
     this.solid(x - W / 2, z - D / 2 - 0.15, x + W / 2, z + D / 2);
-    return { h, windows };
+    return { h, windows, i, x, z, door: { hinge, doorway, open: 0, want: 0 }, front: [x, z + front - 0.55], step: [x, z + front - 1.3], home: 0, garden: [[x - 2.2, z + front - 0.45], [x + 2.2, z + front - 0.45]] };
+  }
+  // who's home shows in the windows at night
+  houseLights() {
+    const n = this.night;
+    for (const H of this.houses) {
+      const lit = n && H.home > 0;
+      H.windows.forEach((w, k) => w.w.material.color.set(w.boards.visible ? 0x2a2a30 : lit && (k < 2 || H.home > 1) ? 0xffd890 : n ? 0x1a2030 : 0x9fc8e8));
+      H.door.doorway.material.color.set(lit ? 0x8a6a40 : 0x2a2220);
+    }
+  }
+  // a portrait of someone, for the files: render their head and shoulders into a picture
+  portrait(model, look = 'alive') {
+    const R = this.renderer, size = 128;
+    if (!this.pScene) {
+      this.pScene = new THREE.Scene(); this.pScene.background = new THREE.Color(0xf4ece0);
+      this.pScene.add(new THREE.HemisphereLight(0xffffff, 0xb0a090, 1.6)); const d = new THREE.DirectionalLight(0xffffff, 1.2); d.position.set(1, 2, 3); this.pScene.add(d);
+      this.pCam = new THREE.PerspectiveCamera(24, 1, 0.1, 10);
+      this.pRT = new THREE.WebGLRenderTarget(size, size); this.pRT.texture.colorSpace = THREE.SRGBColorSpace; this.pBuf = new Uint8Array(size * size * 4);
+      this.pCanvas = document.createElement('canvas'); this.pCanvas.width = this.pCanvas.height = size;
+    }
+    this.pScene.background.set(look === 'dead' ? 0xc8c4bc : look === 'pale' ? 0xe4e2dc : 0xf4ece0);
+    this.pScene.add(model); model.updateMatrixWorld(true);
+    const head = new THREE.Vector3(); model.getObjectByProperty('isSkinnedMesh', true)?.skeleton.bones.find((b) => b.name === 'head')?.getWorldPosition(head);
+    const hy = head.y || 1.5;
+    this.pCam.position.set(0.25, hy + 0.12, 1.55); this.pCam.lookAt(0, hy + 0.05, 0);
+    const prevRT = R.getRenderTarget();
+    R.setRenderTarget(this.pRT); R.clear(); R.render(this.pScene, this.pCam);
+    R.readRenderTargetPixels(this.pRT, 0, 0, size, size, this.pBuf);
+    R.setRenderTarget(prevRT);
+    this.pScene.remove(model);
+    const c = this.pCanvas.getContext('2d'), img = c.createImageData(size, size);
+    for (let y = 0; y < size; y++) img.data.set(this.pBuf.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+    c.putImageData(img, 0, 0);
+    return this.pCanvas.toDataURL('image/png');
   }
 
   // ------------------------------------------------ sparkles, glints and stains
@@ -945,10 +1036,11 @@ export class World {
     this.skyMat.uniforms.top.value.copy(top); this.skyMat.uniforms.bot.value.copy(bot);
     this.scene.fog.color.copy(bot);
     this.scene.fog.near = grim ? 14 : 30; this.scene.fog.far = grim ? 52 : 80;
+    if (this.snow && this.pal.bloom) this.snow.material.color.set(grim ? 0x8a8480 : act === 2 ? 0xead0d6 : 0xffc8d8);
     this.sun.intensity = n ? 0.05 : grim ? 0.35 : 0.9;
     this.hemi.intensity = n ? 0.3 : grim ? 0.5 : 0.85;
     for (const L of this.lamps) { const on = n && !L.broken; L.pool.visible = on; L.bulb.material.color.set(on ? 0xfff0c0 : L.broken ? 0x3a3a3a : 0xd8d4c8); }
-    for (const H of this.houses) for (const w of H.windows) w.w.material.color.set(w.boards.visible ? 0x2a2a30 : n ? 0xffd890 : 0x9fc8e8);
+    this.houseLights();
     this.winOut.color.set(n ? 0xffe6b0 : grim ? 0xa8b0b4 : 0xbfd8e8); this.winIn.color.set(n ? 0x1a2238 : grim ? 0x9aa4a8 : 0xe8f4ff);
   }
 
@@ -963,14 +1055,18 @@ export class World {
     for (const it of this.items) { if (gi >= 80) break; const tw = Math.sin(t * 3 + it.ph); this.gPos[gi * 3] = it.x; this.gPos[gi * 3 + 1] = it.y + 0.5 + tw * 0.05; this.gPos[gi * 3 + 2] = it.z; gi++; if (it.kind === 'flower') it.m.rotation.z = Math.sin(t * 1.5 + it.ph) * 0.05; }
     this.glints.geometry.setDrawRange(0, gi); this.glints.geometry.attributes.position.needsUpdate = true;
     this.glints.material.size = 0.24 + Math.sin(t * 4) * 0.05;
-    for (const sw of this.swings) sw.rotation.x = Math.sin(t * 1.4 + sw.position.x * 3) * (this.act >= 3 ? 0.6 : 0.12);
+    for (const sw of this.swings) {
+      const u = sw.userData; if (!u.rider) u.amp = Math.max(this.act >= 3 ? 0.6 : 0.12, (u.amp || 0.12) - dt * 0.05);
+      u.ph = (u.ph ?? sw.position.x * 3) + dt * 1.6; sw.rotation.x = Math.sin(u.ph) * (u.amp || 0.12);
+    }
+    for (const H of this.houses) { const d = H.door; d.open += (d.want - d.open) * Math.min(1, dt * 4); d.hinge.rotation.y = d.open * 1.35; }
     if (this.snow) {
       const a = this.snow.geometry.attributes.position;
       for (let k = 0; k < a.count; k++) {
-        let x = a.getX(k), y = a.getY(k) - dt * 0.8, z = a.getZ(k);
+        let x = a.getX(k), y = a.getY(k) - dt * this.fall, z = a.getZ(k);
         if (x - p.x > 20) x -= 40; if (x - p.x < -20) x += 40; if (z - p.z > 20) z -= 40; if (z - p.z < -20) z += 40;
         if (y < 0 || this.covered(x, y, z)) y = 10;
-        a.setXYZ(k, x + Math.sin(t + k) * dt * 0.2, y, z);
+        a.setXYZ(k, x + Math.sin(t * 0.7 + k) * dt * (this.pal.bloom ? 0.5 : 0.2), y, z + Math.cos(t * 0.5 + k) * dt * (this.pal.bloom ? 0.3 : 0));
       }
       a.needsUpdate = true;
     }

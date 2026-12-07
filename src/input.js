@@ -36,7 +36,7 @@ export class Input {
 
   // ------------------------------------------------ keyboard
   bindKeyboard() {
-    const map = { KeyE: 'use', Enter: 'use' };
+    const map = { KeyE: 'use', Enter: 'use', KeyF: 'files', Backquote: 'cheats' };
     addEventListener('keydown', (e) => {
       this.device = 'keyboard';
       if (e.repeat) return;
@@ -177,7 +177,7 @@ export class Input {
     this.lookX += Math.sign(lx) * lx * lx * 2.8 * dt;
     this.lookY += Math.sign(ly) * ly * ly * 2.0 * dt;
     this.pad.run = pressed(6) || pressed(10);
-    const edges = { 0: 'use', 3: 'plan', 9: 'plan', 8: 'plan' };
+    const edges = { 0: 'use', 3: 'plan', 9: 'plan', 8: 'files', 2: 'files' };
     for (const [i, ev] of Object.entries(edges)) {
       const now = pressed(+i);
       if (now && !this.pad.prev[i]) this.emit(ev);

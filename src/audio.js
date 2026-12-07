@@ -98,6 +98,14 @@ export class Audio {
   }
   glitch() { if (!this.ctx) return; const t = this.at(); for (let i = 0; i < 14; i++) this.tone(100 + Math.random() * 2000, t + i * 0.04, 0.05, 0.12, 'square'); }
   silence(sec) { if (!this.ctx) return; const t = this.ctx.currentTime; for (const g of [this.music, this.drone]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0, t); } if (sec < 60) setTimeout(() => this.setMode(this.mode), sec * 1000); }
+  // people talking: a little run of soft blips, each voice its own pitch
+  babble(seed, n, d = 5, kind = '') {
+    if (!this.ctx || d > 16) return;
+    const t = this.at(), base = 220 + (seed % 97) * 3.2, vol = 0.035 * Math.max(0.15, 1 - d / 16) * (kind === 'whisper' ? 0.5 : kind === 'shout' ? 1.8 : 1);
+    const k = Math.min(9, 2 + Math.floor(n / 9));
+    for (let i = 0; i < k; i++) this.tone(base * (1 + 0.18 * Math.sin(seed + i * 2.1)) * (kind === 'pale' ? 0.7 : 1), t + i * 0.075, 0.06, vol, kind === 'whisper' ? 'sine' : 'triangle', this.sfx, 0.9 + (i % 3) * 0.08);
+  }
+  door(d = 5) { if (!this.ctx || d > 18) return; const t = this.at(), v = Math.max(0.1, 1 - d / 18); this.tone(320, t, 0.35, 0.03 * v, 'sawtooth', this.sfx, 1.4); this.noise(t + 0.3, 0.12, 0.12 * v, 500, 1.5, 'bandpass', 0.005); }
   chime() { if (!this.ctx) return; const t = this.at(); this.tone(1046, t, 0.6, 0.05, 'sine'); this.tone(784, t + 0.22, 0.8, 0.05, 'sine'); }
   pour() { if (!this.ctx) return; const t = this.at(); this.noise(t, 0.5, 0.12, 700, 2, 'bandpass', 0.05); this.tone(300, t, 0.4, 0.04, 'sine', this.sfx, 2.2); }
   whirr() { if (!this.ctx) return; const t = this.at(); this.tone(90, t, 0.7, 0.07, 'sawtooth', this.sfx, 2.5); }

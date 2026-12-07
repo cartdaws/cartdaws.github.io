@@ -7,7 +7,9 @@ import * as S from './story.js';
 import { fmt, fmtTime, clock } from './num.js';
 import { Input, isTouchDevice } from './input.js';
 import { World, itemModel, posterTex, canvasTex, TIER, basic } from './world.js';
-import { Person, Threat, NAMES } from './people.js';
+import { Person, Threat, NAMES, personModel } from './people.js';
+import { Town, newRoster } from './town.js';
+import * as C from './chatter.js';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,10 +28,13 @@ function load() {
     const d = JSON.parse(store.get(KEY)); if (!d) return base;
     const s = { ...base, ...d, up: d.up || {}, flags: d.flags || {}, seen: d.seen || {} };
     s.machines = base.machines.map((m, i) => ({ ...m, ...(d.machines?.[i] || {}) }));
+    s.flyers = d.flyers || {};
     return s;
   } catch { return base; }
 }
 let s = load();
+if (!Array.isArray(s.res) || !s.res.length) s.res = newRoster(s.town);
+if (!s.flyers) s.flyers = {};
 const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: isTouchDevice() ? 'low' : 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
 const savePrefs = () => store.set(PREFS, JSON.stringify(prefs));
 let saveBlocked = false;
@@ -78,14 +83,20 @@ let world = null;
 try { world = new World($('view'), prefs.quality); } catch (e) { console.error(e); }
 const DEV = /[?&]dev\b/.test(location.search);
 addEventListener('resize', () => world?.resize());
-const isNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
+// the time of day follows the real clock (unless the cheats say otherwise)
+let hourOverride = null;
+const hourNow = () => { if (hourOverride !== null) return hourOverride; const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+const isNight = () => { const h = hourNow(); return h >= 22 || h < 6; };
 let night = isNight();
 
 let people = [], threat = null, carryBody = null;
 const byId = new Map();
 function addPerson(o) { const p = new Person(world, o); people.push(p); byId.set(p.id, p); return p; }
-function dropPerson(p) { p.remove(); byId.delete(p.id); people = people.filter((q) => q !== p); if (p.seat) { p.seat.taken = null; p.seat = null; } }
-const who = (p) => ({ id: p.id, name: p.name, seed: p.seed });
+function dropPerson(p) { if (p.chat) town.endChat(p.chat, false); p.remove(); byId.delete(p.id); people = people.filter((q) => q !== p); if (p.seat) { p.seat.taken = null; p.seat = null; } if (p.task?.seat) p.task.seat.taken = null; if (p.task?.sw) p.task.sw.userData.rider = null; }
+const who = (p) => ({ id: p.id, name: p.name, seed: p.seed, rid: p.rid });
+const res = (p) => (p && p.rid >= 0 ? s.res[p.rid] : null);
+// a name for someone from out of town that nobody here already has
+const visitorName = () => { const used = new Set([...s.res.map((r) => r.n), ...people.map((p) => p.name)]); const free = NAMES.filter((n) => !used.has(n)); return free[Math.floor(Math.random() * free.length)] || 'Someone'; };
 
 function buildWorld() {
   world.build(Math.min(s.town, 3));
@@ -95,6 +106,7 @@ function buildWorld() {
   else carryBody = null;
   world.agents = people;
   world.setTownName(TOWNS[Math.min(s.town, 3)]);
+  town.reset();
   posterAct = 0; decaySig = '';
   world.setNight(night, s.act);
   world.bright = DEV;
@@ -106,9 +118,124 @@ const ctx = {
   playerField() { return pField; },
   exitField() { return world.field('exit', world.exit); },
   clearTo(x0, z0, x1, z1) { const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / 0.3); for (let k = 1; k < n; k++) if (!world.free(x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n)) return false; return true; },
-  flee: 1, locks: 0, hunt: 1,
+  flee: 1, locks: 0, hunt: 1, people: [],
 };
 const goTo = (p, name, goal, arrive) => { p.state = 'goto'; p.goal = { f: world.field(name, [goal]), arrive }; };
+
+// ---------------------------------------------------------------- speech bubbles
+let clockT = 0;
+const bubbles = [];
+const _hv = new THREE.Vector3();
+// someone says something: a bubble over their head, if you're close enough to hear
+function bubbleSay(p, text, kind = '') {
+  if (!p || p.gone || !world) return false;
+  text = S.fill(text, { name: p.name, town: TOWNS[Math.min(s.town, 3)] });
+  const pl = world.player, d = Math.hypot(p.x - pl.x, p.z - pl.z);
+  const heard = kind === 'shout' ? 22 : kind === 'whisper' ? 7 : 14;
+  if (d > heard || (world.inside(p.x, p.z) !== world.inside() && d > 7)) return false;
+  for (const b of bubbles.filter((b) => b.p === p)) { b.el.remove(); bubbles.splice(bubbles.indexOf(b), 1); }
+  const el = document.createElement('div'); el.className = 'bubble' + (kind ? ' ' + kind : '') + (p.pale ? ' pale' : '');
+  const nm = document.createElement('b'); nm.textContent = p.name; const tx = document.createElement('span'); tx.textContent = text.replace(/^"|"$/g, '');
+  el.append(nm, tx); $('bubbles').appendChild(el);
+  bubbles.push({ el, p, t: Math.min(6, 2.2 + text.length * 0.06), w: el.offsetWidth, h: el.offsetHeight });
+  while (bubbles.length > 7) bubbles.shift().el.remove();
+  if (!p.pale || Math.random() < 0.4) audio.babble(p.seed, Math.max(2, Math.round(text.length / 7)), d, p.pale ? 'pale' : kind);
+  return true;
+}
+// story lines go in a bubble if you can see them, and in the log if you can't
+const speak = (p, text, kind) => { if (!bubbleSay(p, text, kind)) say(text, p.name); };
+function drawBubbles(dt) {
+  const W = innerWidth, H = innerHeight, shown = [];
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i];
+    if ((b.t -= dt) <= 0 || b.p.gone) { b.el.remove(); bubbles.splice(i, 1); continue; }
+    const J = b.p.J;
+    if (J?.head) { J.head.getWorldPosition(_hv); _hv.y += 0.42; } else _hv.set(b.p.x, b.p.y + 2.1, b.p.z);
+    const d = _hv.distanceTo(world.camera.position);
+    _hv.project(world.camera);
+    const off = _hv.z > 1 || Math.abs(_hv.x) > 1.1 || Math.abs(_hv.y) > 1.2;
+    b.el.style.display = off ? 'none' : '';
+    if (off) continue;
+    b.sc = Math.max(0.6, Math.min(1.1, 4.5 / d)); b.d = d;
+    b.sx = (_hv.x * 0.5 + 0.5) * W; b.sy = (-_hv.y * 0.5 + 0.5) * H;
+    shown.push(b);
+  }
+  // the nearest speaker keeps their spot; anyone whose bubble would cover theirs moves up
+  shown.sort((a, b) => a.d - b.d);
+  const placed = [];
+  for (const b of shown) {
+    const w = b.w * b.sc, h = b.h * b.sc;
+    for (let n = 0; n < 6; n++) {
+      const hit = placed.find((o) => Math.abs(o.sx - b.sx) < (o.pw + w) / 2 && b.sy > o.sy - o.ph - 2 && b.sy - h < o.sy + 2);
+      if (!hit) break;
+      b.sy = hit.sy - hit.ph - 4;
+    }
+    b.pw = w; b.ph = h; placed.push(b);
+    b.el.style.transform = `translate(${b.sx.toFixed(1)}px, ${b.sy.toFixed(1)}px) translate(-50%, -100%) scale(${b.sc.toFixed(3)})`;
+    b.el.style.opacity = Math.min(1, b.t * 2, 1.6 - b.d / 16).toFixed(2);
+  }
+}
+
+// ---------------------------------------------------------------- the town
+function pinFlyer(i, name) {
+  const L = world.lamps[i]; if (!L) return;
+  s.flyers[i] = name;
+  const r = s.res.find((q) => q.n === name);
+  L.flyer.material = new THREE.MeshToonMaterial({ map: flyerTex(name, r) }); L.flyer.visible = true;
+}
+const town = new Town({
+  get s() { return s; }, get world() { return world; },
+  people: () => people, add: (o) => addPerson(o), drop: (p) => dropPerson(p),
+  say: (p, text, kind) => bubbleSay(p, text, kind),
+  log: (t, cls) => log(t, cls, 8),
+  now: () => clockT, hour: hourNow, night: () => night,
+  willing: () => (s.act >= 2 ? E.willing(s) : 1),
+  boxOpen: () => E.stat(s, 'box') > 0,
+  donate: (p) => { if (s.box.length < 40) s.box.push(E.boxItem()); world.burst(1.85, 0.7, 1.15, 0xffe080, 6, 1); void p; },
+  pinFlyer, fear: (n) => { if (s.act >= 2) s.fear += n; },
+  sound: (kind, p) => { const d = Math.hypot(p.x - world.player.x, p.z - world.player.z); if (kind === 'door') audio.door(d); },
+  townName: () => TOWNS[Math.min(s.town, 3)],
+  tea: () => E.lvl(s, 'tea') > 0, ctx: () => ctx,
+});
+
+// ---------------------------------------------------------------- files: everyone in town, with a picture
+const portraits = new Map();
+function portraitOf(r) {
+  const look = r.st === 'pale' ? 'pale' : 'alive', key = r.seed + look;
+  if (!portraits.has(key)) {
+    const m = personModel(r.seed, look);
+    let url = '';
+    try { url = world.portrait(m.g, look); } catch (e) { console.error(e); }
+    m.g.traverse((o) => o.geometry?.dispose());
+    portraits.set(key, url);
+  }
+  return portraits.get(key);
+}
+function openFiles() {
+  const list = $('filelist'); list.innerHTML = '';
+  const order = ['clinic', 'ok', 'pale', 'fled', 'missing'];
+  const rows = s.res.map((r, i) => ({ r, i })).sort((a, b) => (b.r.met ? 1 : 0) - (a.r.met ? 1 : 0) || order.indexOf(a.r.st) - order.indexOf(b.r.st) || a.r.home - b.r.home);
+  for (const { r } of rows) {
+    const card = document.createElement('div'); card.className = 'file st-' + r.st + (r.met ? '' : ' unmet');
+    const img = document.createElement('img'); img.alt = ''; img.src = portraitOf(r);
+    const body = document.createElement('div');
+    const h = document.createElement('h4'); h.textContent = r.n;
+    const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = C.STATUS[r.st] || r.st; h.appendChild(chip);
+    const meta = document.createElement('p'); meta.className = 'meta';
+    const fr = s.res[r.fr];
+    meta.textContent = `Lives at No. ${r.home * 2 + 2} · friends with ${fr ? fr.n : 'nobody'}`;
+    const bio = document.createElement('p'); bio.textContent = r.met || s.act >= 2 ? C.BIOS[r.bio].t : 'Haven\'t met yet.';
+    body.append(h, meta, bio);
+    if (r.notes.length) { const ul = document.createElement('ul'); for (const n of r.notes) { const li = document.createElement('li'); li.textContent = n; ul.appendChild(li); } body.appendChild(ul); }
+    card.append(img, body); list.appendChild(card);
+  }
+  const met = s.res.filter((r) => r.met).length;
+  $('filesub').textContent = `${TOWNS[Math.min(s.town, 3)]} · ${met} of ${s.res.length} met` + (s.lost ? ` · ${s.lost} from out of town, not on file` : '');
+  $('filestitle').textContent = s.act >= 2 ? 'Patient files' : 'Neighbours';
+  openModal('files');
+}
+const toggleFiles = () => { if (!$('files').hidden) { $('files').hidden = true; return; } if (!modalOpen()) openFiles(); };
+$('filesbtn').addEventListener('click', () => { audio.page(); toggleFiles(); });
 
 // ---------------------------------------------------------------- chairs and what's in them
 const mach = (i) => world.machines[i];
@@ -120,8 +247,10 @@ function seatPerson(p, i) {
   if (m.cur && !m.cur.who) { m.hop.unshift({ k: m.cur.k }); m.cur = null; }
   m.hop.unshift({ k: s.act >= 3 ? 'deep' : 'person', who: who(p) });
   if (p.seat) { p.seat.taken = null; p.seat = null; }
-  p.state = 'seated'; p.machine = i;
+  if (p.chat) town.endChat(p.chat, false);
+  p.state = 'seated'; p.machine = i; p.hold(null); p.gest = null; p.task = null; p.plan = [];
   p.sitAt(w.sit.x, w.sit.z, w.sit.yaw, w.sitY, 'strap');
+  const r = res(p); if (r && r.st !== 'clinic') { r.st = 'clinic'; town.note(p.rid, 'vol'); }
   audio.whirr();
 }
 // make sure everyone who should be in a chair is sitting in it (after loading, or time away)
@@ -132,8 +261,9 @@ function syncChairs() {
     const id = wh.who ? wh.who.id : wh.id;
     if (byId.has(id)) continue;
     const info = wh.who || wh;
-    const p = addPerson({ id: info.id || 'b' + i + Date.now(), name: info.name, seed: info.seed, x: w.x, z: w.z });
+    const p = addPerson({ id: info.id || 'b' + i + Date.now(), name: info.name, seed: info.seed, rid: info.rid ?? -1, x: w.x, z: w.z });
     p.machine = i;
+    if (p.rid >= 0 && !m.body) s.res[p.rid].st = 'clinic';
     if (m.body) { p.makeDead(); p.state = 'body'; m.body = { ...info, id: p.id }; } else p.state = 'seated';
     p.sitAt(w.sit.x, w.sit.z, w.sit.yaw, w.sitY, 'strap');
   }
@@ -157,6 +287,7 @@ function drawChairs(dt) {
     w.rod.scale.y = Math.max(0.01, 1.95 - (w.dome.position.y + 0.21));
     w.bubbles.forEach((b, k) => { const top = 0.19 + w.liquid.scale.y; b.visible = working && top > 0.32; if (b.visible) { b.position.y = 0.25 + ((world.time * 0.5 + k * 0.23) % 1) * (top - 0.28); } });
     if (working) humNear = Math.min(humNear, Math.hypot(w.x - world.player.x, w.z - world.player.z));
+    if (m.cur?.who) { const q = byId.get(m.cur.who.id); if (q) q.face = s.act >= 3 ? 'scared' : m.cur.t / m.cur.dur > 0.6 ? 'worried' : 'happy'; }
     w.straps.visible = s.act >= 2 && (E.lvl(s, 'straps') > 0 || s.act >= 3);
     // the thing being worked on sits on the seat
     const key = on && m.cur && !m.cur.who ? m.cur.k : '';
@@ -171,8 +302,8 @@ function drawChairs(dt) {
 
 // ---------------------------------------------------------------- things to pick up
 const spawnT = { flower: 0, toy: 0, shroom: 0, musicbox: 0 };
-const CAPS = { flower: 16, toy: 7, shroom: 7, musicbox: 1.2 };
-const RATE = { flower: 3, toy: 7, shroom: 9, musicbox: 70 };
+const CAPS = { flower: 26, toy: 7, shroom: 7, musicbox: 1.2 };
+const RATE = { flower: 2.2, toy: 7, shroom: 9, musicbox: 70 };
 function spawnItems(dt) {
   const sp = E.stat(s, 'spawn'), rs = E.stat(s, 'respawn');
   for (const k of Object.keys(spawnT)) {
@@ -331,13 +462,17 @@ function applyAct() {
 
 // ---------------------------------------------------------------- the world getting worse
 let posterAct = 0, decaySig = '';
-function flyerTex(name) {
-  return canvasTex(128, 176, (c, w) => {
+function flyerTex(name, r) {
+  const t = canvasTex(128, 176, (c, w) => {
     c.fillStyle = '#f4f0e6'; c.fillRect(0, 0, w, 176); c.fillStyle = '#222'; c.textAlign = 'center';
     c.font = 'bold 22px sans-serif'; c.fillText('MISSING', w / 2, 26);
     c.fillStyle = '#ccc'; c.fillRect(24, 36, 80, 90); c.fillStyle = '#888'; c.beginPath(); c.arc(64, 70, 18, 0, 7); c.fill(); c.fillRect(40, 92, 48, 34);
     c.fillStyle = '#222'; c.font = 'bold 18px sans-serif'; c.fillText(name, w / 2, 148); c.font = '11px sans-serif'; c.fillText('Please call if seen', w / 2, 166);
   });
+  // their face, from the files
+  const url = r && portraitOf({ ...r, st: 'ok' });
+  if (url && t) { const im = new Image(); im.onload = () => t.redraw((c) => { c.filter = 'grayscale(1) contrast(1.1)'; c.drawImage(im, 14, 2, 100, 100, 24, 36, 80, 90); c.filter = 'none'; }); im.src = url; }
+  return t;
 }
 function decay() {
   if (!world) return;
@@ -345,7 +480,13 @@ function decay() {
     posterAct = s.act;
     world.posters.forEach((p, k) => { const [lines, face] = S.POSTERS[s.act - 1][k % 5]; p.material.map?.dispose(); p.material.map = posterTex(lines, face, s.act >= 3 ? '#e8dcd0' : '#fff6e8', s.act >= 3 ? '#8a1020' : '#e0607a'); p.material.needsUpdate = true; });
     for (const pl of world.plants) pl.leafM.color.set(s.act >= 3 ? 0x6a5a3a : s.act === 2 ? 0x7a9a5a : 0x5f9e62);
-    if (world.snowman) { world.snowNose.visible = s.act < 2; world.snowHead.visible = s.act < 3; }
+    // the flowers wilt
+    const wilt = s.act >= 3 ? 0.65 : s.act === 2 ? 0.2 : 0;
+    world.flowerMat?.color.set(new THREE.Color(0xffffff).lerp(new THREE.Color(0x6a5a48), wilt));
+    world.bloomMat?.color.set(new THREE.Color(0xffffff).lerp(new THREE.Color(0x6a5a48), wilt));
+    world.blossomMat?.color.set(new THREE.Color(0xf6b8cc).lerp(new THREE.Color(0x8a7a6a), wilt));
+    world.blossomMat2?.color.set(new THREE.Color(0xfcd8e2).lerp(new THREE.Color(0x9a8a7a), wilt));
+    if (world.bloomTulips) { world.bloomTulips.scale.y = 1 - wilt * 0.45; world.bloomTulips.rotation.z = wilt * 0.08; }
     world.leafMat?.color.set(new THREE.Color(world.pal.leaf).lerp(new THREE.Color(0x5a5040), s.act >= 3 ? 0.6 : s.act === 2 ? 0.25 : 0));
     world.wallMats.lowM.color.set(s.act >= 3 ? 0x9aa898 : s.act === 2 ? 0xb0d0c4 : 0xbfe6d6);
     world.wallMats.wallM.color.set(s.act >= 3 ? 0xd8ccc0 : s.act === 2 ? 0xf2e6da : 0xfff2e4);
@@ -353,16 +494,20 @@ function decay() {
   }
   const gone = s.act >= 2 ? s.drained * 1.5 + s.fear * 0.5 : 0;
   const boards = s.act >= 3 ? Math.min(16, 2 + Math.floor(gone / 2)) : Math.min(6, Math.floor(gone / 4));
-  const flyers = s.act >= 2 ? Math.min(world.lamps.length, Math.floor(gone / 2)) : 0;
   const broken = s.act >= 3 ? Math.min(world.lamps.length - 2, Math.floor(gone / 3)) : 0;
+  // somebody puts up a poster for the missing, now and then, even when you're not there to see it
+  const missing = s.res.filter((r) => r.st === 'missing'), pinned = new Set(Object.values(s.flyers));
+  const unpinned = missing.filter((r) => !pinned.has(r.n));
+  if (unpinned.length && Math.random() < 0.04) { const i = town.flyerSpot(); if (i !== null) pinFlyer(i, unpinned[0].n); }
+  const flyers = Object.keys(s.flyers).join(',');
   const sig = `${boards}.${flyers}.${broken}.${s.act}.${night}`;
   if (sig === decaySig) return; decaySig = sig;
   let k = 0;
   for (const H of world.houses) for (const w of H.windows) w.boards.visible = (k++ * 7) % 16 < boards;
   world.lamps.forEach((L, i) => {
-    const show = (i * 5) % world.lamps.length < flyers;
-    if (show && !L.flyer.visible) { L.flyer.material = new THREE.MeshToonMaterial({ map: flyerTex(NAMES[(i * 7 + s.town * 3) % NAMES.length]) }); }
-    L.flyer.visible = show; L.broken = (i * 3) % world.lamps.length < broken;
+    const name = s.flyers[i];
+    if (name && L.flyerName !== name) { L.flyerName = name; L.flyer.material = new THREE.MeshToonMaterial({ map: flyerTex(name, s.res.find((r) => r.n === name)) }); }
+    L.flyer.visible = !!name; L.broken = (i * 3) % world.lamps.length < broken;
   });
   world.setNight(night, s.act);
 }
@@ -397,7 +542,7 @@ function lookPerson(ndc = null) {
   const p = world.player, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
   let best = null, bs = -1e9;
   for (const q of people) {
-    if (!['wander', 'waiting', 'escape', 'linger', 'goto'].includes(q.state) || q.gone) continue;
+    if (!['life', 'waiting', 'escape', 'goto'].includes(q.state) || q.gone || q.wantsGone) continue;
     const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
     if (d > E.stat(s, 'reach') + (ndc ? 2 : 1.2)) continue;
     if (ndc) {
@@ -417,17 +562,22 @@ function personPrompt(q) {
   if (q.state === 'escape') return `Grab ${q.name}`;
   if (followers().length >= E.stat(s, 'sack')) return `${q.name}`;
   if (q.state === 'waiting' || (q.state === 'goto' && q.volunteer)) return `Bring ${q.name} with you`;
-  if (q.pale) return `${q.name} (there's nothing left)`;
-  if (E.stat(s, 'invite')) return `Invite ${q.name}`;
-  return q.name;
+  if (q.pale) return `${q.name}`;
+  if (E.stat(s, 'invite') && s.act >= 2) return `Invite ${q.name}`;
+  return `Talk to ${q.name}`;
 }
 function useOnPerson(q) {
-  if (q.state === 'escape') { q.state = 'follow'; q.slot = followers().length - 1; q.fought = false; s.caught++; audio.hurt(); say(S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), q.name); return; }
+  const follow = () => { if (q.chat) town.endChat(q.chat, false); if (q.seat) { q.seat.taken = null; q.seat = null; } if (q.task?.seat) q.task.seat.taken = null; if (q.task?.sw) q.task.sw.userData.rider = null; q.task = null; q.plan = []; q.state = 'follow'; q.slot = followers().length - 1; q.hold(null); };
+  if (q.state === 'escape') { follow(); q.fought = false; q.grabbed = true; s.caught++; audio.hurt(); bubbleSay(q, S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), 'shout'); town.witness('grab', q.name); return; }
   if (followers().length >= E.stat(s, 'sack')) { hint('You can\'t bring any more at once.', 2); return; }
-  if (q.state === 'waiting' || q.volunteer) { if (q.seat) { q.seat.taken = null; q.seat = null; } q.state = 'follow'; q.slot = followers().length - 1; say(S.rand(['"Oh! My turn?"', '"Lead the way, doctor."', '"Is it going to hurt?"']), q.name); return; }
-  if (q.pale) { say(S.rand(['"..."', '"I already went."', '"Hello doctor."']), q.name); return; }
-  if (E.stat(s, 'invite')) { q.state = 'follow'; q.volunteer = true; q.slot = followers().length - 1; say(S.rand(['"The clinic? Sure, why not!"', '"I have heard good things!"', '"Well... alright."', '"My friend went there. I haven\'t seen her since."']), q.name); }
-  else say(S.rand(['"Morning!"', '"Lovely day for it."', '"Is that the new clinic?"']), q.name);
+  if (q.state === 'waiting' || q.volunteer) { follow(); bubbleSay(q, S.rand(['"Oh! My turn?"', '"Lead the way, doctor."', '"Is it going to hurt?"'])); return; }
+  if (q.pale) { town.talkTo(q); return; }
+  if (E.stat(s, 'invite') && s.act >= 2) { follow(); q.volunteer = true; q.face = 'happy'; bubbleSay(q, S.rand(['"The clinic? Sure, why not!"', '"I have heard good things!"', '"Well... alright."', '"My friend went there. I haven\'t seen them since."'])); return; }
+  const item = town.talkTo(q);
+  if (item) {
+    if (s.carry.length < bag()) { s.carry.push(item); audio.pick(s.carry.length); hint(`${q.name} gave you a ${ITEMS[item].name}.`, 2.5); town.note(q.rid, 'gift', { item: ITEMS[item].name }); }
+    else hint(`${q.name} wants to give you something, but your pockets are full.`, 2.5);
+  }
 }
 function use(ndc = null) {
   if (!world) return;
@@ -493,22 +643,7 @@ function useMachine(i) {
 }
 
 // ---------------------------------------------------------------- the people
-let arrT = 10, folkT = 0, escT = 0;
-function townsfolk(dt) {
-  if ((folkT -= dt) > 0) return; folkT = 1.5;
-  const want = Math.round((s.act === 1 ? 7 : s.act === 2 ? 7 : 4) * (s.act >= 2 ? E.willing(s) : 1));
-  const walkers = people.filter((p) => p.state === 'wander' && !p.pale);
-  const p = world.player;
-  if (walkers.length < want) {
-    const loop = world.walkLoop; let best = loop[0], bd = -1;
-    for (const pt of loop) { const d = Math.hypot(pt[0] - p.x, pt[1] - p.z) + Math.random() * 6; if (d > bd) { bd = d; best = pt; } }
-    const q = addPerson({ x: best[0], z: best[1] }); q.wp = loop.indexOf(best);
-  } else if (walkers.length > want + 1) {
-    const far = walkers.find((q) => Math.hypot(q.x - p.x, q.z - p.z) > 18); if (far) dropPerson(far);
-  }
-  const pale = people.filter((q) => q.state === 'wander' && q.pale);
-  if (pale.length > 12) dropPerson(pale[0]);
-}
+let arrT = 10, escT = 0, witT = 0;
 function arrivals(dt) {
   if (s.act < 2) return;
   if ((arrT -= dt) > 0) return;
@@ -516,13 +651,21 @@ function arrivals(dt) {
   const seats = world.seats.slice(0, E.stat(s, 'waiting'));
   const coming = people.filter((p) => p.volunteer && (p.state === 'goto' || p.state === 'waiting')).length;
   if (coming >= seats.length) return;
-  const q = addPerson({ x: (Math.random() - 0.5) * 2, z: 43.5 }); q.volunteer = true;
+  const now = clockT, cand = s.res.map((_, i) => i).filter((i) => { const r = s.res[i], inst = town.instance(i); return r.st === 'ok' && (inst ? inst.state === 'life' && !inst.going : !(town.road.has(i) && (town.away.get(i) || 0) > now)); });
+  let q;
+  if (cand.length && Math.random() < (s.act >= 3 ? 0.2 : 0.65)) {
+    const i = cand[Math.floor(Math.random() * cand.length)];
+    q = town.instance(i);
+    if (q) { if (q.chat) town.endChat(q.chat, false); if (q.task?.seat) q.task.seat.taken = null; if (q.task?.sw) q.task.sw.userData.rider = null; } else q = town.comeOut(i);
+    q.task = null; q.plan = []; q.hold(null);
+  } else q = addPerson({ x: (Math.random() - 0.5) * 2, z: 43.5, name: visitorName() });
+  q.volunteer = true;
   goTo(q, 'door', [0, -2.5], (p) => findSeat(p));
   if (!s.seen.firstVol) { s.seen.firstVol = 1; log('Someone is walking up the road towards the clinic.', 'good', 8); }
 }
 function findSeat(p) {
   const seat = world.seats.slice(0, E.stat(s, 'waiting')).find((st) => !st.taken);
-  if (!seat) { p.state = 'wander'; p.volunteer = false; return; }
+  if (!seat) { p.state = 'life'; p.volunteer = false; p.plan = []; p.task = null; return; }
   seat.taken = p.id; p.seat = seat;
   goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.07, seat.z - Math.cos(seat.yaw) * 0.07, seat.yaw, seat.top); });
 }
@@ -546,9 +689,9 @@ function escapes(dt) {
     if (!m.cur?.who || Math.random() > rate) continue;
     const p = byId.get(m.cur.who.id); m.cur = null;
     if (!p) continue;
-    p.state = 'escape'; p.machine = -1; p.fought = false; p.timer = 0;
+    p.state = 'escape'; p.machine = -1; p.fought = false; p.timer = 0; p.face = 'scared';
     p.x = mach(i).front.x; p.z = mach(i).front.z;
-    audio.scream(); say(S.rand(S.RUNNING), p.name);
+    audio.scream(); speak(p, S.rand(S.RUNNING), 'shout');
     if (!s.seen.firstEsc) { s.seen.firstEsc = 1; hint('Someone got out of their chair! Catch them before they reach the road out of town.', 5); }
   }
 }
@@ -561,19 +704,23 @@ function finished(e) {
   }
   const p = byId.get(e.who.id);
   const L = S.LINES[e.k][Math.min(2, s.act - 1)];
-  if (L.length && Math.random() < 0.6) say(S.rand(L), e.who.name);
+  if (L.length && Math.random() < 0.6) { if (p) speak(p, S.rand(L)); else say(S.rand(L), e.who.name); }
   if (e.k === 'deep') {
     audio.squelch();
     for (let k = 0; k < 3; k++) world.stain(w.x + w.f * (0.3 + Math.random() * 0.9), w.z + (Math.random() - 0.5) * 1.4, 1 + Math.random());
     world.stain(-w.f * 7.85, w.z + (Math.random() - 0.5) * 1.2, 1.3, w.f * Math.PI / 2);
     if (p) { p.makeDead(); p.state = 'body'; p.sitKind = 'dead'; s.machines[e.i].body = { ...e.who, id: p.id }; }
+    const rid = e.who.rid ?? -1;
+    if (rid >= 0) { town.setStatus(rid, 'missing'); town.note(rid, 'missing'); } else s.lost = (s.lost || 0) + 1;
     return;
   }
+  const rid = e.who.rid ?? -1;
+  if (rid >= 0) { town.setStatus(rid, 'pale'); town.note(rid, 'drained'); }
   if (p) {
     p.makePale(); p.machine = -1; p.volunteer = false;
     p.x = w.front.x; p.z = w.front.z;
-    if (Math.random() < 0.5) say(S.rand(S.LEAVING), p.name);
-    goTo(p, 'out', [0, 5], (q) => { q.state = 'wander'; q.wp = 3; });
+    if (Math.random() < 0.5) speak(p, S.rand(S.LEAVING), 'pale');
+    goTo(p, 'out', [0, 5], (q) => { q.state = 'life'; q.plan = []; q.task = null; q.outT = 0; q.outFor = 200; });
   }
 }
 
@@ -584,6 +731,7 @@ function moveTown() {
     for (const p of [...people]) dropPerson(p);
     carryBody = null; s.carryBody = null;
     const got = E.move(s);
+    s.res = newRoster(s.town); s.flyers = {}; s.lost = 0;
     buildWorld(); syncChairs(); applyAct(); decay();
     world.player.x = 4.2; world.player.z = -3.4; world.player.yaw = Math.PI * 0.62;
     darkButton(`Open up in ${TOWNS[Math.min(s.town, 3)]}`, () => { busy = false; input.enabled = true; log(`+${got} findings. The clinic plan has a new corner for them.`, 'good', 10); save(); });
@@ -596,7 +744,7 @@ function caught() {
   log(S.rand(S.CAUGHT), 'bad', 8);
   s.carry = [];
   if (carryBody) { dropPerson(carryBody); carryBody = null; }
-  for (const f of followers()) { f.state = 'wander'; f.volunteer = false; }
+  for (const f of followers()) { f.state = 'life'; f.volunteer = false; f.plan = []; f.task = null; }
   world.player.x = 4.2; world.player.z = -3.4;
   threat.despawn(70);
 }
@@ -631,6 +779,60 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !$('board').hidden) closeBoard();
   if (e.code === 'Tab') { e.preventDefault(); if ($('board').hidden && !modalOpen()) openBoard(); else if (!$('board').hidden) closeBoard(); }
 });
+
+// ---------------------------------------------------------------- cheats
+let fastWalk = false;
+function cheatAct(a) {
+  s.up.study = a >= 2 ? 1 : 0; s.up.deep = a >= 3 ? 1 : 0; if (a < 3) s.flags.final = 0;
+  s.act = a; applyAct(); posterAct = 0; decaySig = ''; decay(); boardSig = '';
+}
+const CHEATS = [
+  ['Money', [
+    ['+1M sparkle', () => { s.sparkle += 1e6; }],
+    ['+1B sparkle', () => { s.sparkle += 1e9; }],
+    ['+1K joy', () => { s.joy += 1e3; }],
+    ['+100 souls', () => { s.soul += 100; }],
+    ['+10 findings', () => { s.findings += 10; }],
+  ]],
+  ['Story', [
+    ['Act 1', () => cheatAct(1)], ['Act 2', () => cheatAct(2)], ['Act 3', () => cheatAct(3)],
+    ['Move town now', () => { $('cheats').hidden = true; if (s.act < 2) cheatAct(2); s.drained = Math.max(s.drained, 6); moveTown(); }],
+  ]],
+  ['Time of day', [
+    ['Real time', () => { hourOverride = null; nightT = 0; }, () => hourOverride === null],
+    ['Morning', () => { hourOverride = 9; nightT = 0; }, () => hourOverride === 9],
+    ['Afternoon', () => { hourOverride = 14; nightT = 0; }, () => hourOverride === 14],
+    ['Evening', () => { hourOverride = 19; nightT = 0; }, () => hourOverride === 19],
+    ['Night', () => { hourOverride = 23; nightT = 0; }, () => hourOverride === 23],
+    ['Skip an hour away', () => { cameBack(3600); }],
+  ]],
+  ['Clinic', [
+    ['Finish every chair', () => { for (const m of s.machines) if (m.cur) m.cur.t = m.cur.dur; }],
+    ['Fill every jar', () => { const cap = E.stat(s, 'tank'); s.machines.forEach((m, i) => { if (i < E.chairs(s) && !m.tank.n) { m.tank.n = cap; m.tank.sp = 50 * cap; m.tank.joy = s.act >= 2 ? 2 * cap : 0; m.tank.soul = s.act >= 3 ? cap : 0; } }); }],
+    ['Fill pockets', () => { while (s.carry.length < bag()) s.carry.push(S.rand(['flower', 'toy', 'shroom'])); }],
+    ['Send a volunteer', () => { if (s.act < 2) { hint('Nobody volunteers until the clinic starts its study.', 3); return; } arrT = 0; }],
+    ['Calm the town', () => { s.fear = 0; }],
+    ['Scare the town', () => { s.fear = E.fearCap(s) * 0.8; }],
+  ]],
+  ['You', [
+    ['Walk fast', () => { fastWalk = !fastWalk; }, () => fastWalk],
+    ['Meet everyone', () => { s.res.forEach((r, i) => { if (!r.met) { r.met = 1; town.note(i, 'met'); } }); }],
+    ['Back to the clinic', () => { world.player.x = 0; world.player.z = -2.5; world.player.yaw = 0; }],
+  ]],
+];
+function drawCheats() {
+  const g = $('cheatgrid'); g.innerHTML = '';
+  for (const [title, list] of CHEATS) {
+    const h = document.createElement('h5'); h.textContent = title; g.appendChild(h);
+    for (const [label, fn, on] of list) {
+      const b = document.createElement('button'); b.textContent = label; if (on?.()) b.classList.add('on');
+      b.onclick = () => { fn(); audio.buy(); drawCheats(); save(); };
+      g.appendChild(b);
+    }
+  }
+}
+function toggleCheats() { if (!$('cheats').hidden) { $('cheats').hidden = true; return; } if (modalOpen() && $('settings').hidden) return; $('settings').hidden = true; drawCheats(); openModal('cheats'); }
+$('cheatsbtn').addEventListener('click', toggleCheats);
 
 // ---------------------------------------------------------------- guidance
 const CTL = {
@@ -679,12 +881,16 @@ function frame(dt) {
   world.resLiquid.material.color.set(s.act >= 3 ? TIER.soul : s.act === 2 ? TIER.joy : TIER.sp);
   if (!paused && input.enabled) {
     p.yaw -= k.lookX * prefs.sens; p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - k.lookY * prefs.sens));
-    let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1);
+    let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1) * (fastWalk ? 2.5 : 1);
     const moved = world.move(dt, k.x, k.y, speed);
     if (moved && Math.floor(p.bob / Math.PI) !== Math.floor((p.bob - moved * 2.6) / Math.PI)) audio.step2();
     for (const e of k.events) if (e === 'use') use(); else if (e?.tap) use(e.tap);
   }
-  for (const e of k.events) if (e === 'plan' && !busy) { if (!$('board').hidden) closeBoard(); else if (!modalOpen()) openBoard(); }
+  for (const e of k.events) {
+    if (e === 'plan' && !busy) { if (!$('board').hidden) closeBoard(); else if (!modalOpen()) openBoard(); }
+    else if (e === 'files' && !busy && $('board').hidden) toggleFiles();
+    else if (e === 'cheats' && !busy && $('board').hidden) toggleCheats();
+  }
   // a trail, while you carry someone
   if (carryBody && Math.hypot(p.x - (trail.x ?? p.x), p.z - (trail.z ?? p.z)) > 0.7) { trail.x = p.x; trail.z = p.z; if (Math.random() < 0.7) world.stain(p.x + (Math.random() - 0.5) * 0.3, p.z + (Math.random() - 0.5) * 0.3, 0.45); }
   else if (!carryBody) { trail.x = p.x; trail.z = p.z; }
@@ -699,12 +905,15 @@ function frame(dt) {
   const pc = world.cell(p.x, p.z).join(',');
   if ((pFieldT -= dt) <= 0 && (pc !== pCell || !pField)) { pCell = pc; pFieldT = 0.25; pField = world.bfs([[p.x, p.z]]); }
   ctx.flee = E.stat(s, 'flee'); ctx.locks = E.stat(s, 'locks'); ctx.hunt = E.stat(s, 'hunt');
-  townsfolk(dt); arrivals(dt); escapes(dt);
+  clockT += dt; ctx.people = people;
+  town.update(dt); arrivals(dt); escapes(dt);
+  // carrying someone through town is noticed
+  if (carryBody && !world.inside() && (witT -= dt) <= 0) { witT = 1; town.witness('body', carryBody.name); }
   if ((guideT -= dt) <= 0) { guideT = 1; guide(); checkin(); syncChairs(); showBought(); }
   for (const q of [...people]) {
     if (q.state === 'carried' || q.gone) continue;
     q.update(dt, ctx);
-    if (q.state === 'escaped') { E.escaped(s); dropPerson(q); log(`${q.name} got away. The town will hear about this.`, 'bad', 8); }
+    if (q.state === 'escaped') { E.escaped(s); if (q.rid >= 0) { town.setStatus(q.rid, 'fled'); town.note(q.rid, 'fled'); } dropPerson(q); log(`${q.name} got away. The town will hear about this.`, 'bad', 8); }
   }
   // the thing under the floor
   let near = 99;
@@ -767,8 +976,9 @@ function frame(dt) {
   if (s.act >= 2 && (chatT -= dt) <= 0) {
     chatT = 70 + Math.random() * 80;
     const sat = people.filter((q) => q.state === 'seated');
-    if (sat.length) { const q = S.rand(sat); const L = S.LINES[s.act >= 3 ? 'deep' : 'person'][Math.min(2, s.act - 1)]; if (L.length) say(S.rand(L), q.name); }
+    if (sat.length) { const q = S.rand(sat); const L = S.LINES[s.act >= 3 ? 'deep' : 'person'][Math.min(2, s.act - 1)]; if (L.length) speak(q, S.rand(L)); }
   }
+  drawBubbles(dt);
   if (hintT > 0 && (hintT -= dt) <= 0) $('hint').classList.remove('show');
   if ((saveT -= dt) <= 0) { saveT = 10; save(); }
 }
@@ -778,7 +988,12 @@ let hiddenAt = 0, last = performance.now();
 function cameBack(secs) {
   if (secs < 5) return;
   const got = E.offline(s, secs);
-  for (const e of got.done) if (e.who && e.k === 'person') { const p = byId.get(e.who.id); if (p) dropPerson(p); }
+  for (const e of got.done) {
+    if (!e.who) continue;
+    const rid = e.who.rid ?? -1;
+    if (e.k === 'person') { const p = byId.get(e.who.id); if (p) dropPerson(p); if (rid >= 0) { town.setStatus(rid, 'pale'); town.note(rid, 'drained'); } }
+    else if (e.k === 'deep') { if (rid >= 0) { town.setStatus(rid, 'missing'); town.note(rid, 'missing'); } else s.lost = (s.lost || 0) + 1; }
+  }
   syncChairs();
   const parts = [];
   if (got.sp >= 1) parts.push(`${fmt(got.sp)} sparkle`); if (got.joy >= 1) parts.push(`${fmt(got.joy)} joy`); if (got.soul >= 1) parts.push(`${fmt(got.soul)} souls`);
@@ -803,8 +1018,10 @@ async function boot() {
   applyAct();
   const away = (Date.now() - (s.lastSeen || Date.now())) / 1000;
   syncChairs();
+  // anyone the files say is at the clinic, but isn't in a chair, went home
+  s.res.forEach((r, i) => { if (r.st === 'clinic' && !s.machines.some((m) => [m.cur, ...m.hop].some((h) => h?.who?.rid === i))) r.st = 'ok'; });
   // seed the town with a few things to find
-  for (let k = 0; k < 10; k++) world.spawnItem('flower');
+  for (let k = 0; k < 18; k++) world.spawnItem('flower');
   for (let k = 0; k < 3; k++) world.spawnItem('toy');
   if (s.flags.ended) { ending(); requestAnimationFrame(loop); return; }
   if (!s.seen.intro) {
@@ -830,7 +1047,8 @@ window.__game = {
   use, lookPerson, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
   look(x, z, yaw, pitch = 0) { const p = world.player; p.x = x; p.z = z; p.yaw = yaw; p.pitch = pitch; },
   tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
-  get carryBody() { return carryBody; },
+  get carryBody() { return carryBody; }, town, bubbleSay, openFiles, toggleCheats, cheatAct,
+  setHour(h) { hourOverride = h; },
   skipIntro() { darkTimers.forEach(clearTimeout); s.seen.intro = 1; busy = false; $('dark').classList.add('gone'); input.enabled = true; },
 };
 void basic;

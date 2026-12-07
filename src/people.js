@@ -1,6 +1,8 @@
-// The people of the town, and what they do.
+// The people of the town (and the thing that's made of them).
+// Each person is one skinned mesh: a little tree of bones, every part of the body glued rigidly to one bone.
 import * as THREE from 'three';
-import { box, rbox, cyl, sph, cap, Parts, VC, glow, shadowMat } from './world.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { box, rbox, cyl, sph, cap, Parts, VC, glow, shadowMat, basic } from './world.js';
 
 const SKIN = [0xf6d2b8, 0xeec0a0, 0xe0aa84, 0xc8916a, 0xa87250, 0x8a5a3c, 0x6a4430, 0xf2c8a8];
 const HAIR = [0x2a1e18, 0x4a3022, 0x6a4428, 0x8a5a30, 0xc89a5a, 0xe0c080, 0xa8442a, 0x9a9a9a, 0xd8d8d4, 0x1a1414];
@@ -13,16 +15,23 @@ const SHOE = [0x2a2224, 0x5a3a2a, 0xe8e4dc, 0x8a2a2a, 0x3a3a48];
 export const NAMES = ['Ada', 'Bert', 'Clara', 'Dev', 'Edie', 'Frank', 'Gwen', 'Hal', 'Iris', 'Jonah', 'Kit', 'Lou', 'Mabel', 'Ned', 'Olive', 'Pip', 'Rosa', 'Sam', 'Tess', 'Vic', 'Wren', 'Yusuf', 'Zara', 'Otto', 'June', 'Mo', 'Bea', 'Cass', 'Dot', 'Elif', 'Arlo', 'Nia', 'Ruth', 'Theo', 'Ivy', 'Kofi', 'Lena', 'Milo', 'Priya', 'Saul'];
 
 // a little seeded random, so the same person always looks the same
-const rng = (seed) => { seed = Math.abs(Math.floor(seed)) % 2147483646 + 1; return () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; };
+export const rng = (seed) => { seed = Math.abs(Math.floor(seed)) % 2147483646 + 1; return () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; };
 const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
 
 // body sizes (before each person's own height is applied)
 const HIP = 0.94, THIGH = 0.42, SHIN = 0.42, SOLE = 0.06, SIT_HIP = 0.115;
+const OFF = 0.0001; // the scale of a part that isn't showing
 
-function mesh(P) { const m = P.mesh(VC); return m; }
-function pivot(parent, x = 0, y = 0, z = 0) { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; }
+// what someone's face does, by mood: [mouth, brows]
+const FACE = {
+  happy: ['smile', 'calm'], neutral: ['flat', 'calm'], worried: ['frown', 'worried'], sad: ['frown', 'worried'], scared: ['O', 'up'],
+  angry: ['flat', 'cross'], laugh: ['grin', 'up'], surprised: ['O', 'up'], blank: ['flat', 'calm'],
+};
+export const PROPS = ['bag', 'case', 'cup', 'phone', 'paper', 'news', 'shovel', 'broom', 'can', 'flyers', 'flowers', 'candle'];
+// how the arms hold each thing, when they aren't doing anything else
+const HOLD = { cup: 'R', flowers: 'R', candle: 'R', phone: 'phone', flyers: 'L', shovel: 'low', broom: 'low', news: 'read', can: 'can' };
 
-// build a person's body: a little tree of joints, each holding one merged, vertex-coloured mesh
+// build a person's body: bones, and one merged, vertex-coloured, skinned mesh over them
 export function personModel(seed, look = 'alive') {
   const r = rng(seed * 7919 + 13), pk = (a) => a[Math.floor(r() * a.length)];
   const h = 0.9 + r() * 0.12, w = 0.9 + r() * 0.22;
@@ -34,49 +43,53 @@ export function personModel(seed, look = 'alive') {
   const glasses = r() < 0.25, beard = !longish && r() < 0.32, belly = r() < 0.2;
   const style = longish ? pk([1, 1, 2, 3, 0, 5]) : pk([0, 0, 4, 5, 0, 1]);
   const tights = skirt ? pk([skin, 0x2a2a30, 0x6a4a5a]) : legs;
+  const bagC = pk([0xc8a070, 0xe0607a, 0x7ac4c0, 0xf2f0ea, 0x5a7aa8]);
   // drained, and worse
   const cloth = (c) => (look === 'alive' ? c : mix(c, look === 'dead' ? 0x7a7874 : 0xa8a8a4, look === 'dead' ? 0.6 : 0.5));
   if (look !== 'alive') { skin = mix(skin, look === 'dead' ? 0xb4bcb0 : 0xdcdad4, look === 'dead' ? 0.8 : 0.7); hair = mix(hair, 0x9a9a98, 0.4); eye = look === 'dead' ? 0x140404 : 0xd0d0cc; }
   top = cloth(top); legs = cloth(legs); shoe = cloth(shoe);
   const coatK = cloth(coatC), skirtK = cloth(skirtC), stripeK = cloth(stripeC), scarfK = cloth(scarfC), beanieK = cloth(beanieC), tightsK = tights === legs ? legs : skirt && tights !== skin ? cloth(tights) : skin;
   const upper = coat ? coatK : top, sleeveC = coat ? coatK : top, foreC = sleeves ? sleeveC : skin;
-  const blood = 0x6a0008;
+  const blood = 0x6a0008, lip = look === 'alive' ? 0x8a3a3a : 0x6a5a5a, brow = hair;
 
-  const g = new THREE.Group(), root = pivot(g); root.scale.setScalar(h);
-  const J = { root, h, w };
+  const bones = [], glued = [];
+  const bone = (parent, x = 0, y = 0, z = 0) => { const b = new THREE.Bone(); b.position.set(x, y, z); if (parent) parent.add(b); bones.push(b); return b; };
+  const glue = (b, P) => { glued.push([b, P.list]); P.list = []; };
+  const root = bone(null); root.scale.setScalar(h);
+  const J = { root, h, w, mouth: {}, brows: {}, props: {} };
   // hips
-  J.hips = pivot(root, 0, HIP, 0);
+  J.hips = bone(root, 0, HIP, 0);
   let P = new Parts();
   P.add(rbox(0.29, 0.17, 0.19, 0.06), coat ? coatK : skirt ? skirtK : legs, 0, 0, 0, 0, 0, 0, w, 1, 1);
   if (!coat && !skirt) P.add(box(0.29 * w + 0.012, 0.03, 0.2), cloth(0x4a3020), 0, 0.07, 0);
   if (skirt) P.add(cyl(0.16, 0.22, 0.2, 14), skirtK, 0, -0.04, 0, 0, 0, 0, w, 1, 0.78);
   if (coat) P.add(cyl(0.17, 0.2, 0.26, 14), coatK, 0, -0.05, 0, 0, 0, 0, w, 1, 0.74);
-  J.hips.add(mesh(P));
+  glue(J.hips, P);
   // legs
   const leg = (s) => {
-    const thigh = pivot(J.hips, s * 0.09 * w, -0.04, 0);
+    const thigh = bone(J.hips, s * 0.09 * w, -0.04, 0);
     P = new Parts();
     P.add(sph(0.08, 10, 8), skirt ? tightsK : legs, 0, 0, 0);
     P.add(cyl(0.078, 0.062, THIGH, 10), skirt ? tightsK : legs, 0, -THIGH / 2, 0);
     if (skirt) P.add(cyl(0.104, 0.11, 0.24, 10), skirtK, 0, -0.1, 0);
     if (coat) P.add(cyl(0.1, 0.106, 0.3, 10), coatK, 0, -0.13, 0);
-    thigh.add(mesh(P));
-    const shin = pivot(thigh, 0, -THIGH, 0);
+    glue(thigh, P);
+    const shin = bone(thigh, 0, -THIGH, 0);
     P = new Parts();
     P.add(sph(0.064, 10, 8), tightsK, 0, 0, 0);
     P.add(cyl(0.06, 0.047, SHIN, 10), tightsK, 0, -SHIN / 2, 0);
     if (!skirt) P.add(cyl(0.056, 0.056, 0.03, 10), mix(legs, 0x000000, 0.15), 0, -SHIN + 0.025, 0);
-    shin.add(mesh(P));
-    const foot = pivot(shin, 0, -SHIN, 0);
+    glue(shin, P);
+    const foot = bone(shin, 0, -SHIN, 0);
     P = new Parts();
     P.add(rbox(0.105, 0.075, 0.25, 0.03), shoe, 0, -0.0225, 0.045);
     P.add(box(0.11, 0.016, 0.256), mix(shoe, 0x000000, 0.35), 0, -0.053, 0.045);
-    foot.add(mesh(P));
+    glue(foot, P);
     return { thigh, shin, foot };
   };
   J.L = leg(-1); J.R = leg(1);
   // body
-  J.torso = pivot(J.hips, 0, 0.07, 0);
+  J.torso = bone(J.hips, 0, 0.07, 0);
   P = new Parts();
   P.add(cyl(0.165, 0.135, 0.42, 14), upper, 0, 0.21, 0, 0, 0, 0, w, 1, 0.62);
   P.add(sph(0.165, 14, 8), upper, 0, 0.41, 0, 0, 0, 0, w * 1.02, 0.36, 0.64);
@@ -92,15 +105,22 @@ export function personModel(seed, look = 'alive') {
     P.add(rbox(0.07, 0.22, 0.03, 0.012), scarfK, 0.05, 0.36, 0.112, -0.12, 0, 0.08);
   }
   if (look === 'dead') for (const [x, y, rr] of [[0, 0.3, 0.07], [0.06, 0.18, 0.05], [-0.07, 0.36, 0.04], [0.02, 0.08, 0.06]]) P.add(sph(rr, 8, 6), blood, x, y, 0.1 - y * 0.03, 0, 0, 0, 1, 1, 0.28);
-  J.torso.add(mesh(P));
+  glue(J.torso, P);
+  // an open newspaper, held up in front
+  J.props.news = bone(J.torso, 0, 0.3, 0.3);
+  P = new Parts();
+  P.add(box(0.52, 0.36, 0.008), 0xf2efe6, 0, 0, 0, -0.35, 0, 0);
+  for (let k = 0; k < 5; k++) P.add(box(0.2, 0.012, 0.004), 0x6a6a70, -0.13, 0.12 - k * 0.05, -0.006 + k * 0.0168 * 0.36, -0.35, 0, 0);
+  P.add(box(0.2, 0.12, 0.004), 0xa8b0c0, 0.13, 0.06, -0.009, -0.35, 0, 0);
+  glue(J.props.news, P);
   // arms
   const arm = (s) => {
-    const up = pivot(J.torso, s * (0.165 * w + 0.022), 0.41, 0);
+    const up = bone(J.torso, s * (0.165 * w + 0.022), 0.41, 0);
     P = new Parts();
     P.add(sph(0.06, 10, 8), sleeveC, 0, 0, 0);
     P.add(cyl(0.056, 0.047, 0.32, 10), sleeveC, 0, -0.16, 0);
-    up.add(mesh(P));
-    const fore = pivot(up, 0, -0.32, 0);
+    glue(up, P);
+    const fore = bone(up, 0, -0.32, 0);
     P = new Parts();
     P.add(sph(0.048, 10, 8), foreC, 0, 0, 0);
     P.add(cyl(0.046, 0.037, 0.27, 10), foreC, 0, -0.135, 0);
@@ -108,26 +128,42 @@ export function personModel(seed, look = 'alive') {
     P.add(sph(0.047, 10, 8), skin, 0, -0.31, 0.005, 0, 0, 0, 0.55, 1.15, 0.75);
     P.add(sph(0.018, 6, 5), skin, -s * 0.012, -0.29, 0.036);
     if (look === 'dead') P.add(sph(0.04, 6, 5), blood, 0, -0.3, 0.01, 0, 0, 0, 0.6, 0.8, 0.8);
-    fore.add(mesh(P));
+    glue(fore, P);
     return { up, fore };
   };
   J.LA = arm(-1); J.RA = arm(1);
+  // things to hold. With the forearm held out in front, the hand's +z points up and its -y points ahead.
+  const prop = (name, A, fn) => { const b = bone(A.fore, 0, -0.31, 0.01); P = new Parts(); fn(P); glue(b, P); J.props[name] = b; return b; };
+  prop('bag', J.LA, (Q) => {
+    Q.add(rbox(0.26, 0.26, 0.12, 0.02), bagC, 0, -0.2, 0);
+    Q.add(new THREE.TorusGeometry(0.07, 0.008, 4, 10, Math.PI), mix(bagC, 0x000000, 0.3), 0, -0.07, 0);
+    Q.add(cyl(0.022, 0.022, 0.3, 6), 0xe0b070, 0.05, -0.08, 0.01, 0, 0, 0.25);
+    Q.add(sph(0.05, 6, 5), 0x6aa86a, -0.06, -0.06, 0.02);
+  });
+  prop('case', J.RA, (Q) => { Q.add(rbox(0.36, 0.25, 0.09, 0.02), 0x5a3a2a, 0, -0.17, 0); Q.add(box(0.1, 0.03, 0.03), 0x2a1a14, 0, -0.035, 0); Q.add(box(0.36, 0.012, 0.092), 0xc8a050, 0, -0.12, 0); });
+  prop('cup', J.RA, (Q) => { Q.add(cyl(0.036, 0.03, 0.1, 10), 0xf6f2ea, 0, -0.03, 0.05, Math.PI / 2, 0, 0); Q.add(cyl(0.038, 0.038, 0.04, 10), 0xe0607a, 0, -0.03, 0.05, Math.PI / 2, 0, 0); Q.add(cyl(0.039, 0.039, 0.012, 10), 0x4a3a34, 0, -0.03, 0.104, Math.PI / 2, 0, 0); });
+  prop('phone', J.RA, (Q) => { Q.add(rbox(0.07, 0.13, 0.014, 0.008), 0x22222a, 0, -0.06, 0.02); Q.add(box(0.058, 0.11, 0.002), 0x7ab0e0, 0, -0.06, 0.028); });
+  prop('paper', J.RA, (Q) => { Q.add(box(0.025, 0.24, 0.16), 0xf2efe6, 0, -0.1, 0.03); Q.add(box(0.027, 0.04, 0.12), 0x6a6a70, 0, -0.02, 0.03); });
+  prop('shovel', J.RA, (Q) => { Q.add(cyl(0.016, 0.016, 0.9, 6), 0x8a5a3a, 0, -0.3, 0); Q.add(rbox(0.26, 0.24, 0.025, 0.01), 0xd83a3a, 0, -0.84, 0.05, 0.3, 0, 0); Q.add(box(0.1, 0.02, 0.02), 0x2a2224, 0, 0.14, 0); });
+  prop('broom', J.RA, (Q) => { Q.add(cyl(0.015, 0.015, 0.95, 6), 0xc8a070, 0, -0.32, 0); Q.add(rbox(0.12, 0.2, 0.12, 0.02), 0xe0c070, 0, -0.85, 0); Q.add(cyl(0.065, 0.065, 0.04, 8), 0xe0607a, 0, -0.75, 0); });
+  prop('can', J.RA, (Q) => { Q.add(cyl(0.08, 0.09, 0.16, 10), 0x6aa86a, 0, -0.16, 0.06); Q.add(cyl(0.012, 0.018, 0.22, 6), 0x6aa86a, 0, -0.18, 0.2, 1.0, 0, 0); Q.add(new THREE.TorusGeometry(0.06, 0.01, 4, 10, Math.PI), 0x4a8a4a, 0, -0.06, 0.06); });
+  prop('flyers', J.LA, (Q) => { Q.add(box(0.17, 0.23, 0.035), 0xf4f0e6, 0, -0.08, 0.035); Q.add(box(0.1, 0.06, 0.037), 0x9a9a9a, 0, -0.04, 0.035); });
+  prop('flowers', J.RA, (Q) => {
+    Q.add(cyl(0.03, 0.012, 0.18, 8), 0xf2f0ea, 0, -0.02, 0.06, Math.PI / 2, 0, 0);
+    for (let k = 0; k < 5; k++) { const a = k * 1.26; Q.add(sph(0.032, 7, 5), [0xff8ab0, 0xffd860, 0xb8a0ff, 0xffffff, 0xe0607a][k], Math.cos(a) * 0.03, -0.02 + Math.sin(a) * 0.03, 0.17 + (k % 2) * 0.02); }
+    Q.add(sph(0.04, 6, 5), 0x6aa86a, 0, -0.02, 0.12, 0, 0, 0, 1, 1, 0.6);
+  });
+  const candle = prop('candle', J.RA, (Q) => { Q.add(cyl(0.022, 0.022, 0.12, 8), 0xf6f0e0, 0, -0.03, 0.08, Math.PI / 2, 0, 0); Q.add(cyl(0.05, 0.05, 0.01, 10), 0xd8d4cc, 0, -0.03, 0.02, Math.PI / 2, 0, 0); });
   // head
-  J.head = pivot(J.torso, 0, 0.52, 0);
+  J.head = bone(J.torso, 0, 0.52, 0); J.head.name = 'head';
   P = new Parts();
   P.add(sph(0.118, 16, 12), skin, 0, 0.125, 0, 0, 0, 0, 0.92, 1.06, 1);
   P.add(sph(0.085, 12, 10), skin, 0, 0.065, 0.022, 0, 0, 0, 1, 0.85, 1);
   P.add(sph(0.022, 8, 6), mix(skin, 0x000000, 0.04), 0, 0.106, 0.12, 0, 0, 0, 0.85, 1.1, 1);
   if (style !== 1 || beanie) for (const s of [-1, 1]) P.add(sph(0.03, 8, 6), skin, s * 0.108, 0.115, -0.005, 0, 0, 0, 0.5, 1, 0.75);
-  for (const s of [-1, 1]) P.add(box(0.04, 0.009, 0.012), hair, s * 0.044, look === 'alive' ? 0.172 : 0.168, 0.101, 0, 0, -s * (look === 'alive' ? 0.1 : -0.15));
-  if (look === 'alive') {
-    for (const s of [-1, 1]) P.add(sph(0.02, 8, 6), 0xf09a9a, s * 0.06, 0.085, 0.091, 0, 0, 0, 1, 0.6, 0.25);
-    P.add(box(0.026, 0.008, 0.01), 0x8a3a3a, 0, 0.058, 0.106);
-    for (const s of [-1, 1]) P.add(box(0.014, 0.008, 0.01), 0x8a3a3a, s * 0.018, 0.062, 0.104, 0, 0, s * 0.5);
-  } else if (look === 'pale') {
-    P.add(box(0.036, 0.007, 0.01), 0x6a5a5a, 0, 0.058, 0.106);
-    for (const s of [-1, 1]) P.add(sph(0.018, 8, 6), 0x8a7a8a, s * 0.042, 0.114, 0.1, 0, 0, 0, 1.1, 0.5, 0.3);
-  } else {
+  if (look === 'alive') for (const s of [-1, 1]) P.add(sph(0.02, 8, 6), 0xf09a9a, s * 0.06, 0.085, 0.091, 0, 0, 0, 1, 0.6, 0.25);
+  if (look === 'pale') for (const s of [-1, 1]) P.add(sph(0.018, 8, 6), 0x8a7a8a, s * 0.042, 0.114, 0.1, 0, 0, 0, 1.1, 0.5, 0.3);
+  if (look === 'dead') {
     P.add(sph(0.022, 8, 6), 0x140404, 0, 0.052, 0.1, 0, 0, 0, 1, 1.4, 0.5);
     for (const s of [-1, 1]) P.add(box(0.008, 0.05, 0.006), blood, s * 0.042, 0.1, 0.109);
     P.add(box(0.01, 0.06, 0.006), blood, 0.008, 0.02, 0.098);
@@ -149,16 +185,56 @@ export function personModel(seed, look = 'alive') {
     for (const s of [-1, 1]) { P.add(new THREE.TorusGeometry(0.025, 0.0045, 6, 14), 0x2a2224, s * 0.042, 0.135, 0.124); P.add(box(0.006, 0.006, 0.12), 0x2a2224, s * 0.0875, 0.14, 0.065, 0, s * 0.28, 0); }
     P.add(box(0.03, 0.006, 0.006), 0x2a2224, 0, 0.14, 0.126);
   }
-  J.head.add(mesh(P));
-  // eyes on their own, so they can blink
-  J.eyes = pivot(J.head, 0, 0.135, 0);
+  glue(J.head, P);
+  // mouths and brows, one of each showing at a time
+  if (look !== 'dead') {
+    const my = beard ? 0.06 : 0.058, mz = 0.106;
+    const mouth = (name, fn) => { const b = bone(J.head, 0, my, mz); P = new Parts(); fn(P); glue(b, P); J.mouth[name] = b; };
+    mouth('smile', (Q) => { Q.add(box(0.026, 0.008, 0.01), lip, 0, 0, 0); for (const s of [-1, 1]) Q.add(box(0.014, 0.008, 0.01), lip, s * 0.018, 0.004, -0.002, 0, 0, s * 0.5); });
+    mouth('flat', (Q) => { Q.add(box(0.036, 0.007, 0.01), lip, 0, 0, 0); });
+    mouth('frown', (Q) => { Q.add(box(0.024, 0.008, 0.01), lip, 0, 0.002, 0); for (const s of [-1, 1]) Q.add(box(0.014, 0.008, 0.01), lip, s * 0.017, -0.003, -0.002, 0, 0, -s * 0.55); });
+    mouth('open', (Q) => { Q.add(sph(0.017, 8, 6), 0x5a1a1a, 0, -0.002, -0.002, 0, 0, 0, 1.05, 0.7, 0.35); });
+    mouth('O', (Q) => { Q.add(sph(0.017, 8, 6), 0x4a1212, 0, -0.004, -0.002, 0, 0, 0, 0.85, 1.25, 0.35); });
+    mouth('grin', (Q) => { Q.add(new THREE.SphereGeometry(0.022, 10, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), 0x5a1a1a, 0, 0.004, -0.004, 0, 0, 0, 1.2, 0.95, 0.4); Q.add(box(0.034, 0.006, 0.006), 0xffffff, 0, 0.001, 0.003); });
+    const by = look === 'alive' ? 0.172 : 0.168;
+    const brows = (name, dy, tilt) => { const b = bone(J.head, 0, by + dy, 0.101); P = new Parts(); for (const s of [-1, 1]) P.add(box(0.04, 0.009, 0.012), brow, s * 0.044, 0, 0, 0, 0, -s * tilt); glue(b, P); J.brows[name] = b; };
+    brows('calm', 0, look === 'alive' ? 0.1 : -0.15); brows('worried', 0.004, -0.38); brows('cross', -0.004, 0.42); brows('up', 0.014, 0.05);
+  } else P.add(box(0.036, 0.007, 0.01), lip, 0, 0.058, 0.106);
+  // eyes on their own, so they can blink; and the bits in the middle, so they can look about
+  J.eyes = bone(J.head, 0, 0.135, 0);
   P = new Parts();
-  for (const s of [-1, 1]) {
-    P.add(sph(0.021, 10, 8), look === 'dead' ? 0x1a0606 : 0xffffff, s * 0.042, 0, 0.104, 0, 0, 0, 1, 1.1, 0.5);
-    if (look !== 'dead') P.add(sph(0.0125, 8, 6), eye, s * 0.042, -0.002, 0.111, 0, 0, 0, look === 'pale' ? 0.7 : 1, look === 'pale' ? 0.7 : 1, 0.5);
+  for (const s of [-1, 1]) P.add(sph(0.021, 10, 8), look === 'dead' ? 0x1a0606 : 0xffffff, s * 0.042, 0, 0.104, 0, 0, 0, 1, 1.1, 0.5);
+  glue(J.eyes, P);
+  J.pupils = bone(J.eyes, 0, 0, 0);
+  P = new Parts();
+  if (look !== 'dead') for (const s of [-1, 1]) {
+    P.add(sph(0.0125, 8, 6), eye, s * 0.042, -0.002, 0.111, 0, 0, 0, look === 'pale' ? 0.7 : 1, look === 'pale' ? 0.7 : 1, 0.5);
     if (look === 'alive') P.add(sph(0.004, 5, 4), 0xffffff, s * 0.042 - 0.004, 0.004, 0.1175);
   }
-  J.eyes.add(mesh(P));
+  glue(J.pupils, P);
+
+  // glue everything onto its bone and make one mesh
+  root.updateMatrixWorld(true);
+  const geos = [];
+  for (const [b, list] of glued) {
+    const bi = bones.indexOf(b);
+    for (const geo of list) {
+      geo.applyMatrix4(b.matrixWorld);
+      const n = geo.attributes.position.count, si = new Uint8Array(n * 4), sw = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; }
+      geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+      geos.push(geo);
+    }
+  }
+  const merged = mergeGeometries(geos, false); for (const geo of geos) geo.dispose();
+  const geo = mergeVertices(merged, 1e-4); merged.dispose();
+  const m = new THREE.SkinnedMesh(geo, VC);
+  m.add(root); m.bind(new THREE.Skeleton(bones));
+  m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7);
+  // a candle flame needs to glow, so it's its own little mesh
+  J.flame = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.04, 6), basic(0xffd060)); J.flame.position.set(0, -0.03, 0.16); J.flame.rotation.x = Math.PI / 2; J.flame.visible = false; candle.add(J.flame);
+  for (const k of PROPS) J.props[k].scale.setScalar(OFF);
+  const g = new THREE.Group(); g.add(m); J.mesh = m;
   return { g, J };
 }
 
@@ -169,6 +245,7 @@ function legDrop(t, s, f) {
 }
 const set = (o, x = 0, y = 0, z = 0) => o.rotation.set(x, y, z);
 
+// the body under everything else: legs, hips and a resting upper body
 function pose(p, kind, t = 0) {
   const J = p.J;
   if (kind === 'walk' || kind === 'run') {
@@ -187,10 +264,26 @@ function pose(p, kind, t = 0) {
     set(J.LA.fore, run ? -1.3 : -0.25 - Math.max(0, a) * 0.4); set(J.RA.fore, run ? -1.3 : -0.25 - Math.max(0, -a) * 0.4);
     set(J.torso, run ? 0.22 : 0.04, -Math.sin(t) * 0.1, 0); set(J.head, run ? -0.12 : -0.03, Math.sin(t) * 0.06, 0);
   } else if (kind === 'stand') {
+    // weight shifts from foot to foot, now and then
+    const sh = Math.sin(t * 0.37 + p.seed) * 0.5 + Math.sin(t * 0.13) * 0.5, lean = Math.max(-1, Math.min(1, sh * 2)) * 0.035;
     for (const L of [J.L, J.R]) { set(L.thigh); set(L.shin); set(L.foot); }
-    J.hips.position.set(0, HIP + Math.sin(t * 1.6) * 0.003, 0); set(J.hips);
+    const rest = lean > 0 ? J.L : J.R, a = Math.abs(lean) * 3; set(rest.thigh, -a); set(rest.shin, a * 2); set(rest.foot, -a);
+    J.hips.position.set(0, HIP + Math.sin(t * 1.6) * 0.003, 0); set(J.hips, 0, 0, lean * 0.5);
     set(J.LA.up, Math.sin(t * 0.7) * 0.03, 0, -0.07); set(J.RA.up, -Math.sin(t * 0.7) * 0.03, 0, 0.07); set(J.LA.fore, -0.12); set(J.RA.fore, -0.12);
-    set(J.torso, Math.sin(t * 0.5) * 0.01); set(J.head, 0, Math.sin(t * 0.3) * 0.35, 0);
+    set(J.torso, Math.sin(t * 0.5) * 0.01 + Math.sin(t * 1.6) * 0.008, 0, -lean * 0.6); set(J.head, 0, 0, lean * 0.3);
+  } else if (kind === 'crouch') {
+    const tt = -1.25, ss = 2.25, ff = -1.0;
+    for (const [L, s] of [[J.L, 1], [J.R, -1]]) { set(L.thigh, tt, 0, s * 0.12); set(L.shin, ss); set(L.foot, ff); }
+    J.hips.position.set(0, 0.03 + legDrop(tt, ss, ff), 0); set(J.hips);
+    set(J.torso, 0.45); set(J.head, -0.3);
+    set(J.LA.up, -0.5, 0, -0.2); set(J.RA.up, -0.5, 0, 0.2); set(J.LA.fore, -0.6); set(J.RA.fore, -0.6);
+  } else if (kind === 'swing') {
+    // sitting on a swing seat, legs going with the swing
+    set(J.hips); J.hips.position.set(0, SIT_HIP, 0);
+    const k = Math.sin(p.swingPh || 0);
+    for (const L of [J.L, J.R]) { set(L.thigh, -1.45); set(L.shin, 0.9 - k * 0.7); set(L.foot, -0.2); }
+    set(J.torso, -0.05 + k * 0.15); set(J.head, 0.05 - k * 0.1);
+    set(J.LA.up, -2.5, 0, 0.08); set(J.RA.up, -2.5, 0, -0.08); set(J.LA.fore, -0.25); set(J.RA.fore, -0.25);
   } else {
     // sitting of some kind; the chair gives the seat height and the floor below it
     set(J.hips);
@@ -204,7 +297,7 @@ function pose(p, kind, t = 0) {
       for (const [L, s] of [[J.L, 1], [J.R, -1]]) { set(L.thigh, -phi, s * 0.06, 0); set(L.shin, th + phi); set(L.foot, -th); }
     }
     if (kind === 'sit') {
-      set(J.torso, -0.08); set(J.head, 0.04, Math.sin(t * 0.4) * 0.3, 0);
+      set(J.torso, -0.08 + Math.sin(t * 1.5) * 0.006); set(J.head, 0.04, Math.sin(t * 0.4) * 0.3, 0);
       set(J.LA.up, -0.25, 0, 0.12); set(J.RA.up, -0.25, 0, -0.12); set(J.LA.fore, -0.6); set(J.RA.fore, -0.6);
     } else if (strap) {
       const w = kind === 'squirm' ? Math.sin(t * 9) * 0.12 : kind === 'dead' ? 0 : Math.sin(t * 2) * 0.02;
@@ -215,7 +308,43 @@ function pose(p, kind, t = 0) {
   }
 }
 
+// things the upper body does on top of that. T(bone, x, y, z) eases a bone towards an angle; null leaves an axis alone.
+const ARMS = (J, s) => (s > 0 ? J.RA : J.LA);
+export const GESTURES = {
+  wave(J, t, T) { T(J.RA.up, -0.15, 0, 1.95); T(J.RA.fore, 0, 0, 1.1 + Math.sin(t * 11) * 0.38); T(J.head, -0.06, null, 0.08); },
+  talk(J, t, T) { const a = Math.sin(t * 3.1), b = Math.sin(t * 2.3 + 1); T(J.RA.up, -0.3 + a * 0.12, -0.25, 0.16); T(J.RA.fore, -1.05 + b * 0.32); T(J.LA.up, -0.18 + b * 0.08, 0.2, -0.12); T(J.LA.fore, -0.75 - a * 0.25); T(J.head, null, null, Math.sin(t * 1.7) * 0.06); },
+  nod(J, t, T) { T(J.head, 0.12 + Math.sin(t * 7) * 0.13); },
+  shake(J, t, T) { T(J.head, 0.05, Math.sin(t * 9) * 0.35); },
+  laugh(J, t, T) { const b = Math.sin(t * 15); T(J.head, -0.32 + b * 0.05); T(J.torso, -0.06 + b * 0.025); T(J.LA.up, -0.35, 0.3, -0.18); T(J.LA.fore, -1.5); T(J.RA.up, -0.1, 0, 0.12); },
+  cross(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.38, -s * 0.95, s * 0.16); T(A.fore, -1.85); } },
+  hips(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, 0.15, -s * 1.4, s * 0.7); T(A.fore, -1.65); } },
+  watch(J, t, T) { T(J.LA.up, -0.4, 0.75, -0.08); T(J.LA.fore, -1.65); T(J.head, 0.5, -0.3); },
+  scratch(J, t, T) { T(J.RA.up, -1.1, 0.3, 1.25); T(J.RA.fore, -2.1 + Math.sin(t * 16) * 0.12); T(J.head, 0.1, 0.1, -0.12); },
+  stretch(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.2, 0, s * 2.85); T(A.fore, 0, 0, s * 0.2); } T(J.torso, -0.12, null, Math.sin(t * 2) * 0.05); T(J.head, -0.3); },
+  phone(J, t, T) { T(J.RA.up, -0.55, -0.35, 0.12); T(J.RA.fore, -1.75); T(J.head, 0.42, 0.06); },
+  drink(J, t, T) { const sip = Math.max(0, Math.sin(t * 1.2)); T(J.RA.up, -0.35 - sip * 0.25, -0.25, 0.1); T(J.RA.fore, -1.3 - sip * 0.95); T(J.head, -0.12 * sip); },
+  read(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.55, s * -0.35, s * 0.12); T(A.fore, -1.25); } T(J.head, 0.3, Math.sin(t * 0.8) * 0.12); },
+  call(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.75, -s * 0.5, s * 0.35); T(A.fore, -2.25); } T(J.head, -0.25 + Math.sin(t * 2) * 0.05, Math.sin(t * 0.9) * 0.4); },
+  sob(J, t, T) { const sh = Math.sin(t * 12) * 0.03; for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.95 + sh, -s * 0.45, s * 0.2); T(A.fore, -2.35); } T(J.head, 0.55); T(J.torso, 0.25 + sh); },
+  cower(J, t, T) { for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -1.05, -s * 0.3, s * 0.45); T(A.fore, -1.75); } T(J.torso, -0.12); T(J.head, 0.15, 0.5); },
+  point(J, t, T) { T(J.RA.up, -1.45, 0, 0.12); T(J.RA.fore, -0.1); T(J.head, 0, null); },
+  pin(J, t, T) { T(J.RA.up, -2.65 + Math.sin(t * 9) * 0.06, 0, 0.1); T(J.RA.fore, -0.45); T(J.head, -0.4); T(J.LA.up, -0.35); T(J.LA.fore, -1.3); },
+  shovel(J, t, T) { const a = Math.sin(t * 2.6); T(J.RA.up, -0.75 - a * 0.35, 0, 0.12); T(J.RA.fore, -0.55); T(J.LA.up, -1.0 - a * 0.35, 0.5, -0.05); T(J.LA.fore, -0.8); T(J.torso, 0.4 + a * 0.15, a * 0.15); T(J.head, -0.2); },
+  sweep(J, t, T) { const a = Math.sin(t * 3); T(J.RA.up, -0.55, 0, 0.15 + a * 0.2); T(J.RA.fore, -0.5); T(J.LA.up, -0.85, 0.5, -0.05 + a * 0.2); T(J.LA.fore, -0.9); T(J.torso, 0.25, a * 0.25); T(J.head, 0.15, -a * 0.2); },
+  water(J, t, T) { T(J.RA.up, -0.85, 0, 0.1); T(J.RA.fore, -0.2, 0, -0.5 - Math.sin(t * 1.5) * 0.15); T(J.head, 0.3); },
+  clap(J, t, T) { const c = Math.abs(Math.sin(t * 9)); for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.6, -s * (0.55 + c * 0.25), s * 0.1); T(A.fore, -1.3); } T(J.head, -0.12); },
+  shrug(J, t, T) { const k = Math.min(1, Math.sin(Math.min(t * 3, Math.PI))); for (const s of [-1, 1]) { const A = ARMS(J, s); T(A.up, -0.15, s * 0.3, s * (0.25 + k * 0.2)); T(A.fore, -1.4 + k * 0.2, s * 0.8); } T(J.head, 0, 0, 0.18 * k); },
+  think(J, t, T) { T(J.RA.up, -0.6, -0.6, 0.2); T(J.RA.fore, -2.2); T(J.LA.up, -0.25, -0.9, -0.05); T(J.LA.fore, -1.6); T(J.head, -0.12, 0.2, 0.1); },
+  bow(J, t, T) { T(J.head, 0.62); T(J.torso, 0.12); },
+  stare(J, t, T) { T(J.head, -0.05); T(J.LA.up, 0, 0, -0.04); T(J.RA.up, 0, 0, 0.04); T(J.LA.fore, -0.02); T(J.RA.fore, -0.02); },
+  tie(J, t, T) { T(J.RA.up, -1.0, 0, 0.1); T(J.RA.fore, -0.5 + Math.sin(t * 10) * 0.15); T(J.LA.up, -1.0, 0, -0.1); T(J.LA.fore, -0.5 - Math.sin(t * 10) * 0.15); T(J.head, 0.5); },
+  pat(J, t, T) { T(J.RA.up, -1.1, 0, 0.15); T(J.RA.fore, -0.6 + Math.abs(Math.sin(t * 6)) * 0.25); },
+  console(J, t, T) { T(J.RA.up, -1.2, -0.3, 0.1); T(J.RA.fore, -0.35); T(J.head, 0.2, null, 0.15); },
+  beckon(J, t, T) { T(J.RA.up, -1.1, 0, 0.2); T(J.RA.fore, -0.9 - Math.max(0, Math.sin(t * 8)) * 0.9); },
+};
+
 let nextId = 1;
+const _v = new THREE.Vector3();
 export class Person {
   constructor(world, opt = {}) {
     this.world = world;
@@ -223,109 +352,266 @@ export class Person {
     this.seed = opt.seed || Math.floor(Math.random() * 1e6) + 1;
     this.name = opt.name || NAMES[this.seed % NAMES.length];
     this.look = opt.look || 'alive';
+    this.rid = opt.rid ?? -1;
     this.g = new THREE.Group(); world.scene.add(this.g);
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), shadowMat); this.shadow.rotation.x = -Math.PI / 2; this.g.add(this.shadow);
+    this.prop = null; this.face = 'happy'; this.mouthNow = '';
     this.build();
-    this.x = opt.x ?? 0; this.z = opt.z ?? 0; this.y = world.groundY(this.x, this.z); this.yaw = 0; this.t = Math.random() * 6;
-    this.state = opt.state || 'wander'; this.wp = Math.floor(Math.random() * 12); this.speed = 1.25 + Math.random() * 0.35;
+    this.x = opt.x ?? 0; this.z = opt.z ?? 0; this.y = world.groundY(this.x, this.z); this.yaw = opt.yaw ?? 0; this.t = Math.random() * 6;
+    this.state = opt.state || 'life';
+    const r = rng(this.seed * 31 + 7);
+    this.speed = 1.1 + r() * 0.35; this.cur = 0;
+    this.plan = []; this.task = null;
     this.goal = null; this.seat = null; this.machine = -1; this.timer = 0; this.dead = false; this.sitY = 0; this.seatDrop = 0.4;
-    this.blink = 2 + Math.random() * 3; this.lookYaw = 0;
+    this.blink = 2 + Math.random() * 3; this.lookYaw = 0; this.lookPitch = 0; this.lookAt = null; this.eyeX = 0;
+    this.gest = null; this.gestT = 0; this.gestEnd = 0; this.gestW = 0; this.gestPrev = null;
+    this.talkT = 0; this.mouthT = 0; this.walkT = 0; this.aim = null; this.aimT = 0;
     this.place();
   }
   build() {
-    if (this.model) { this.g.remove(this.model); this.model.traverse((o) => o.geometry?.dispose()); }
+    if (this.model) { this.g.remove(this.model); this.J.mesh.geometry.dispose(); this.J.mesh.skeleton.dispose(); }
     const m = personModel(this.seed, this.look); this.model = m.g; this.J = m.J; this.g.add(this.model);
+    const p = this.prop; this.prop = null; this.hold(p); this.mouthNow = '';
   }
   get pale() { return this.look !== 'alive'; }
   makePale() { if (this.look === 'alive') { this.look = 'pale'; this.build(); } }
-  makeDead() { this.look = 'dead'; this.dead = true; this.build(); }
+  makeDead() { this.look = 'dead'; this.dead = true; this.hold(null); this.build(); }
+  // something in their hands (or nothing)
+  hold(name) {
+    if (name === this.prop || !this.J) return;
+    if (this.prop && this.J.props[this.prop]) this.J.props[this.prop].scale.setScalar(OFF);
+    this.prop = name && this.J.props[name] ? name : null;
+    if (this.prop) this.J.props[this.prop].scale.setScalar(1);
+    this.J.flame.visible = this.prop === 'candle';
+  }
+  // an arm or head movement, for dur seconds (or until another one starts)
+  gesture(name, dur = 2.5) { if (this.gest !== name) { this.gestPrev = this.gest; this.gestT = 0; } this.gest = name; this.gestEnd = dur; }
+  say(sec) { this.talkT = sec; }
   place(y = null) {
     const gy = this.world.groundY(this.x, this.z);
     this.g.position.set(this.x, y ?? this.y, this.z); this.g.rotation.y = this.yaw;
     this.shadow.position.y = gy - this.g.position.y + 0.006;
   }
-  remove() { this.world.scene.remove(this.g); this.model.traverse((o) => o.geometry?.dispose()); this.shadow.geometry.dispose(); this.gone = true; }
-  face(dx, dz, dt, k = 10) { const want = Math.atan2(dx, dz); let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * k); }
-  // walk straight at a point (used when the way is clear)
-  stepTo(x, z, dt, speed) {
-    const dx = x - this.x, dz = z - this.z, d = Math.hypot(dx, dz);
-    if (d < 0.05) return true;
-    const s = Math.min(d, speed * dt); this.x += dx / d * s; this.z += dz / d * s; this.face(dx, dz, dt);
-    return d < 0.15;
+  remove() { this.world.scene.remove(this.g); this.J.mesh.geometry.dispose(); this.J.mesh.skeleton.dispose(); this.shadow.geometry.dispose(); this.gone = true; }
+  turn(dx, dz, dt, k = 10) { const want = Math.atan2(dx, dz); let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * k); }
+  faceTo(x, z, dt, k = 6) { if (Math.hypot(x - this.x, z - this.z) > 0.05) this.turn(x - this.x, z - this.z, dt, k); }
+  // is the way to a point clear of walls and things?
+  clear(x1, z1, r = 0.24) { const w = this.world, d = Math.hypot(x1 - this.x, z1 - this.z), n = Math.ceil(d / 0.3); for (let k = 1; k <= n; k++) if (!w.free(this.x + (x1 - this.x) * k / n, this.z + (z1 - this.z) * k / n, r)) return false; return true; }
+  // take a step towards a point, easing in and out, keeping out of everyone's way. Returns how far is left.
+  moveTo(tx, tz, dt, speed, ctx, arrive = true) {
+    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
+    const want = arrive && d < 0.5 ? Math.max(0.3, speed * d / 0.5) : speed;
+    this.cur += (want - this.cur) * Math.min(1, dt * 3.5);
+    let vx = d > 1e-4 ? dx / d * this.cur : 0, vz = d > 1e-4 ? dz / d * this.cur : 0;
+    if (ctx) {
+      let px = 0, pz = 0;
+      for (const q of ctx.people) {
+        if (q === this || q.gone || q.state === 'carried' || q.state === 'seated' || q.state === 'body') continue;
+        const ax = this.x - q.x, az = this.z - q.z, dd = ax * ax + az * az;
+        if (dd < 0.42 && dd > 1e-6) { const l = Math.sqrt(dd), k = (0.65 - l) / 0.65; px += ax / l * k; pz += az / l * k; }
+      }
+      const pl = this.world.player, ax = this.x - pl.x, az = this.z - pl.z, dd = ax * ax + az * az;
+      if (dd < 0.8 && dd > 1e-6 && this.state !== 'follow') { const l = Math.sqrt(dd), k = (0.9 - l) / 0.9; px += ax / l * k * 2; pz += az / l * k * 2; this.bumped = true; }
+      vx += px * 1.3; vz += pz * 1.3;
+    }
+    const nx = this.x + vx * dt, nz = this.z + vz * dt, w = this.world;
+    // (someone stepping out of a doorway starts inside a wall: let them walk out of it)
+    if (w.free(nx, nz, 0.2) || !w.free(this.x, this.z, 0.2)) { this.x = nx; this.z = nz; } else if (w.free(nx, this.z, 0.2)) this.x = nx; else if (w.free(this.x, nz, 0.2)) this.z = nz;
+    if (Math.hypot(vx, vz) > 0.05) this.turn(vx, vz, dt, 7);
+    return d;
   }
-  // walk along a field (downhill towards its goal). Returns true on arrival.
-  follow(f, dt, speed) {
+  // walk along a field (downhill towards its goal), cutting corners where the way is clear. True on arrival.
+  route(f, dt, speed, ctx) {
     const w = this.world, { here, next } = w.downhill(f, this.x, this.z);
     if (here === 0 || !next) return true;
-    this.stepTo(next[0], next[1], dt, speed);
+    this.aimT -= dt;
+    if (!this.aim || this.aimT <= 0 || Math.hypot(this.aim[0] - this.x, this.aim[1] - this.z) < 0.35) {
+      this.aimT = 0.3; let tx = next[0], tz = next[1], cx = tx, cz = tz;
+      for (let k = 0; k < 6; k++) { const s = w.downhill(f, cx, cz); if (!s.next || s.here === 0) break; cx = s.next[0]; cz = s.next[1]; if (this.clear(cx, cz)) { tx = cx; tz = cz; } else break; }
+      this.aim = [tx, tz];
+    }
+    this.moveTo(this.aim[0], this.aim[1], dt, speed, ctx, false);
     return false;
   }
+  // walk to a point: straight there if it's clear, else along a field to it
+  walkTo(x, z, dt, speed, ctx, key) {
+    const d = Math.hypot(x - this.x, z - this.z);
+    if (d < 0.12) return true;
+    if (d < 1.2 || this.clear(x, z)) { this.aim = null; this.moveTo(x, z, dt, speed, ctx); return false; }
+    const f = this.world.field(key || `pt${Math.round(x * 2)},${Math.round(z * 2)}`, [[x, z]]);
+    if (this.route(f, dt, speed, ctx)) { this.moveTo(x, z, dt, speed, ctx); }
+    return false;
+  }
+  follow(f, dt, speed, ctx) { return this.route(f, dt, speed, ctx); }
   // sit on a seat whose top is at y
   sitAt(x, z, yaw, y, kind = 'sit') { this.x = x; this.z = z; this.yaw = yaw; this.sitY = y; this.seatDrop = y - this.world.groundY(x, z); this.place(y); this.sitKind = kind; }
+
+  // one task from the plan; true when it's done
+  runTask(k, dt, ctx) {
+    k.t = (k.t || 0) + dt;
+    switch (k.type) {
+      case 'walk': {
+        if (k.prop !== undefined) this.hold(k.prop);
+        if (k.gest) this.gesture(k.gest, 0.5);
+        const sp = (k.run ? 3.0 : this.speed * (k.slow ? 0.55 : 1)) * (this.pale && !k.run ? 0.6 : 1);
+        this.moving = true; this.running = !!k.run;
+        if (k.t > (k.limit || 90)) return true; // give up, rather than walk into a wall for ever
+        return this.walkTo(k.to[0], k.to[1], dt, sp, ctx, k.key);
+      }
+      case 'stand': {
+        if (k.prop !== undefined) this.hold(k.prop);
+        if (k.gest) this.gesture(k.gest, 0.5);
+        const f = k.face?.x !== undefined ? [k.face.x, k.face.z] : k.face;
+        if (f) this.faceTo(f[0], f[1], dt, 4);
+        return k.t >= k.dur;
+      }
+      case 'crouch': {
+        if (k.face) this.faceTo(k.face[0], k.face[1], dt, 4);
+        if (k.gest) this.gesture(k.gest, 0.5);
+        this.base = 'crouch'; return k.t >= k.dur;
+      }
+      case 'sit': {
+        const st = k.seat;
+        if (!k.on) { if (st.taken && st.taken !== this.id) return true; k.on = true; st.taken = this.id; this.sitAt(st.x - Math.sin(st.yaw) * 0.05, st.z - Math.cos(st.yaw) * 0.05, st.yaw, st.top, 'sit'); }
+        if (k.prop !== undefined) this.hold(k.prop);
+        if (k.gest) this.gesture(k.gest, 0.5);
+        this.base = 'sit'; this.seated = true;
+        if (k.t >= k.dur || k.stop) { st.taken = null; this.x = st.front.x; this.z = st.front.z; this.y = this.world.groundY(this.x, this.z); return true; }
+        return false;
+      }
+      case 'swing': {
+        const sw = k.sw;
+        if (!k.on) { if (sw.userData.rider && sw.userData.rider !== this.id) return true; k.on = true; sw.userData.rider = this.id; this.hold(null); }
+        sw.userData.amp = Math.min(0.55, (sw.userData.amp || 0.1) + dt * 0.08);
+        sw.getWorldPosition(_v); const a = sw.rotation.x;
+        this.swingPh = (sw.userData.ph || 0) + 1.2;
+        this.x = _v.x; this.z = _v.z - Math.sin(a) * 1.6; this.yaw = 0; this.sitY = _v.y - Math.cos(a) * 1.6 + 0.025; this.seatDrop = this.sitY;
+        this.base = 'swing'; this.seated = true; this.swingA = a;
+        if (k.t >= k.dur) { sw.userData.rider = null; sw.userData.amp = 0.12; this.x = _v.x; this.z = _v.z + 0.8; this.y = 0; return true; }
+        return false;
+      }
+      case 'talk': {
+        const o = k.with;
+        if (!o || o.gone || o.state !== 'life' || o.task?.with !== this) return true;
+        this.faceTo(o.x, o.z, dt, 4); this.lookAt = o;
+        return k.t >= k.dur || k.stop;
+      }
+      case 'do': return k.fn(this, dt, k);
+      case 'vanish': this.wantsGone = true; return false;
+    }
+    return true;
+  }
+
   update(dt, ctx) {
     this.t += dt;
-    const w = this.world, sp = this.speed;
-    let moving = false, run = false;
+    const w = this.world;
+    this.moving = false; this.running = false; this.base = null; this.seated = false; this.bumped = false;
     switch (this.state) {
-      case 'wander': {
-        const loop = w.walkLoop, [x, z] = loop[this.wp];
-        if (this.stepTo(x, z, dt, sp * (this.pale ? 0.55 : 0.8))) this.wp = (this.wp + 1) % loop.length;
-        moving = true; break;
+      case 'life': {
+        if (!this.task && this.plan.length) { this.task = this.plan.shift(); this.task.t = 0; }
+        if (this.task && this.runTask(this.task, dt, ctx)) { const k = this.task; this.task = null; k.done?.(this, k); }
+        if (!this.moving) this.cur = 0;
+        break;
       }
-      case 'linger': { this.timer -= dt; if (this.timer <= 0) this.state = 'wander'; break; }
       case 'goto': { // along a named field; then onArrive
-        if (this.follow(this.goal.f, dt, sp)) { const g = this.goal; this.goal = null; g.arrive(this); } else moving = true;
+        if (this.follow(this.goal.f, dt, this.speed * 1.05, ctx)) { const g = this.goal; this.goal = null; g.arrive(this); } else this.moving = true;
         break;
       }
       case 'follow': {
         const p = w.player, d = Math.hypot(p.x - this.x, p.z - this.z);
         if (d > 1.4 + (this.slot || 0) * 0.7) {
-          if (d < 3 && ctx.clearTo(this.x, this.z, p.x, p.z)) this.stepTo(p.x, p.z, dt, sp * 2.4);
-          else this.follow(ctx.playerField(), dt, sp * 2.4);
-          moving = true; run = d > 4;
-        } else this.face(p.x - this.x, p.z - this.z, dt, 4);
+          if (d < 3 && ctx.clearTo(this.x, this.z, p.x, p.z)) this.moveTo(p.x, p.z, dt, this.speed * 2.4, ctx, false);
+          else this.follow(ctx.playerField(), dt, this.speed * 2.4, ctx);
+          this.moving = true; this.running = d > 4;
+        } else { this.cur = 0; this.faceTo(p.x, p.z, dt, 4); }
         if (d > 30) { this.x = p.x + 1; this.z = p.z; }
+        this.lookAt = { x: p.x, y: p.y + 1.55, z: p.z };
         break;
       }
       case 'escape': {
         const sp2 = 3.0 * ctx.flee;
         if (this.timer > 0) { this.timer -= dt; this.squirmAtDoor = true; } else {
           this.squirmAtDoor = false;
-          if (this.follow(ctx.exitField(), dt, sp2)) { this.state = 'escaped'; break; }
+          if (this.follow(ctx.exitField(), dt, sp2, ctx)) { this.state = 'escaped'; break; }
           if (ctx.locks && this.z > -1.0 && this.z < 0.6 && Math.abs(this.x) < 1.2 && !this.fought) { this.fought = true; this.timer = 4; }
         }
-        moving = this.timer <= 0; run = true;
+        this.moving = this.timer <= 0; this.running = true;
         break;
       }
       case 'seated': case 'waiting': case 'body': break;
     }
     this.fleeing = this.state === 'escape';
-    const sitting = this.state === 'seated' || this.state === 'waiting' || this.state === 'body';
+    const sitting = this.state === 'seated' || this.state === 'waiting' || this.state === 'body' || this.seated;
     if (!sitting) { const gy = w.groundY(this.x, this.z); this.y += (gy - this.y) * Math.min(1, dt * 12); }
     this.place(sitting ? this.sitY : this.y);
-    if (this.state === 'seated') pose(this, this.sitKind || 'strap', this.t);
-    else if (this.state === 'waiting') pose(this, 'sit', this.t);
-    else if (this.state === 'body') pose(this, 'dead', 0);
-    else if (this.squirmAtDoor) { pose(this, 'stand', this.t); this.J.torso.rotation.z = Math.sin(this.t * 9) * 0.15; this.J.LA.up.rotation.x = this.J.RA.up.rotation.x = -2.2 + Math.sin(this.t * 11) * 0.3; }
-    else if (moving) { this.walkT = (this.walkT || 0) + dt * (run ? 10 : 6.2) * (this.pale && !run ? 0.75 : 1); pose(this, run ? 'run' : 'walk', this.walkT); }
-    else pose(this, 'stand', this.t);
-    // drained ones stoop, and watch you go by
-    const J = this.J;
-    if (this.pale && !this.dead && this.state !== 'seated') {
-      J.torso.rotation.x += 0.22; J.head.rotation.x += 0.3;
-      const p = w.player, d = Math.hypot(p.x - this.x, p.z - this.z);
-      let want = 0;
-      if (d < 9) { want = Math.atan2(p.x - this.x, p.z - this.z) - this.yaw; want = Math.atan2(Math.sin(want), Math.cos(want)); want = Math.max(-1.2, Math.min(1.2, want)); }
-      this.lookYaw += (want - this.lookYaw) * Math.min(1, dt * 3);
-      J.head.rotation.y = this.lookYaw; J.head.rotation.x -= Math.abs(this.lookYaw) * 0.1;
+    this.animate(dt);
+    return this.moving;
+  }
+
+  // the whole body, every frame: legs, then arms and head, then where they're looking, then the face
+  animate(dt) {
+    const J = this.J, t = this.t;
+    let base = this.base;
+    if (this.state === 'seated') base = this.sitKind || 'strap';
+    else if (this.state === 'waiting') base = 'sit';
+    else if (this.state === 'body') base = 'dead';
+    else if (!base) base = this.moving ? (this.running ? 'run' : 'walk') : 'stand';
+    if (base === 'walk' || base === 'run') { this.walkT += dt * Math.max(0.5, this.cur) * (base === 'run' ? 2.6 : 4.2) / J.h; pose(this, base, this.walkT); }
+    else pose(this, base, t);
+    if (this.dead) return;
+    // the arms hold whatever they're holding
+    let w = 1;
+    const T = (o, x, y, z) => { if (x !== null && x !== undefined) o.rotation.x += (x - o.rotation.x) * w; if (y !== null && y !== undefined) o.rotation.y += (y - o.rotation.y) * w; if (z !== null && z !== undefined) o.rotation.z += (z - o.rotation.z) * w; };
+    const hold = this.prop && HOLD[this.prop];
+    if (hold === 'R') { T(J.RA.up, -0.12, -0.15, 0.1); T(J.RA.fore, -1.3); }
+    else if (hold === 'L') { T(J.LA.up, -0.1, 0.2, -0.1); T(J.LA.fore, -1.35); }
+    else if (hold === 'low') { T(J.RA.up, -0.35, 0, 0.12); T(J.RA.fore, -0.4); }
+    else if (hold === 'can') { T(J.RA.up, -0.1, 0, 0.12); T(J.RA.fore, -0.15); }
+    else if (hold === 'phone' && !this.gest) GESTURES.phone(J, t, T);
+    else if (hold === 'read' && !this.gest) GESTURES.read(J, t, T);
+    if (this.squirmAtDoor) { J.torso.rotation.z = Math.sin(t * 9) * 0.15; J.LA.up.rotation.x = J.RA.up.rotation.x = -2.2 + Math.sin(t * 11) * 0.3; }
+    // a gesture, easing in and out
+    if (this.gest) {
+      this.gestT += dt;
+      const fadeOut = this.gestEnd !== Infinity && this.gestT > this.gestEnd ? Math.max(0, 1 - (this.gestT - this.gestEnd) / 0.35) : 1;
+      w = Math.min(1, this.gestT / 0.3) * fadeOut;
+      const fn = GESTURES[this.gest]; if (fn) fn(J, this.gestT, T);
+      if (fadeOut <= 0) this.gest = null;
+      w = 1;
+    }
+    // drained ones stoop
+    if (this.pale && this.state !== 'seated') { J.torso.rotation.x += 0.22; J.head.rotation.x += 0.3; }
+    // where they're looking: the eyes first, then the head, and a little of the body
+    let want = 0, pitch = 0;
+    const L = this.lookAt;
+    if (L && !(this.gest && ['phone', 'read', 'sob', 'watch', 'bow', 'tie'].includes(this.gest))) {
+      const lx = L.x, lz = L.z, ly = L.J ? L.y + 1.5 * L.J.h : L.y ?? 1.5;
+      const dx = lx - this.x, dz = lz - this.z, d = Math.hypot(dx, dz);
+      want = Math.atan2(dx, dz) - this.yaw; want = Math.atan2(Math.sin(want), Math.cos(want));
+      if (Math.abs(want) > 2.2) want = 0;
+      want = Math.max(-1.15, Math.min(1.15, want));
+      pitch = Math.max(-0.45, Math.min(0.45, -Math.atan2(ly - (this.g.position.y + 1.5 * J.h), Math.max(0.3, d))));
+    }
+    this.lookYaw += (want - this.lookYaw) * Math.min(1, dt * 4); this.lookPitch += (pitch - this.lookPitch) * Math.min(1, dt * 4);
+    J.head.rotation.y += this.lookYaw * 0.8; J.torso.rotation.y += this.lookYaw * 0.2; J.head.rotation.x += this.lookPitch;
+    if (this.pale) J.head.rotation.x -= Math.abs(this.lookYaw) * 0.1;
+    this.eyeX += (Math.max(-1, Math.min(1, (want - this.lookYaw) * 3)) - this.eyeX) * Math.min(1, dt * 10);
+    J.pupils.position.x = this.eyeX * 0.006; J.pupils.position.y = -this.lookPitch * 0.006;
+    // the face
+    this.talkT -= dt;
+    const [m0, br] = FACE[this.pale ? (this.face === 'scared' ? 'scared' : 'blank') : this.face] || FACE.happy;
+    let m = m0;
+    if (this.talkT > 0) { this.mouthT -= dt; if (this.mouthT <= 0) { this.mouthT = 0.07 + Math.random() * 0.1; this.mouthOpen = !this.mouthOpen; } if (this.mouthOpen) m = 'open'; }
+    const key = m + br;
+    if (key !== this.mouthNow) {
+      this.mouthNow = key;
+      for (const k in J.mouth) J.mouth[k].scale.setScalar(k === m ? 1 : OFF);
+      for (const k in J.brows) J.brows[k].scale.setScalar(k === br ? 1 : OFF);
     }
     // blinking
-    if (!this.dead) {
-      this.blink -= dt;
-      J.eyes.scale.y = this.blink < 0.12 ? 0.12 : 1;
-      if (this.blink < 0) this.blink = (this.pale ? 5 : 2) + Math.random() * 4;
-    }
-    return moving;
+    this.blink -= dt;
+    J.eyes.scale.y = this.blink < 0.12 ? 0.12 : 1;
+    if (this.blink < 0) this.blink = (this.pale ? 5 : 2) + Math.random() * 4;
   }
 }
 export const makePale = (p) => p.makePale();
@@ -387,7 +673,6 @@ export class Threat {
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.7, 16), shadowMat); this.shadow.rotation.x = -Math.PI / 2; g.add(this.shadow);
     this.x = 0; this.z = -11.5; this.active = false; this.cool = 30; this.t = 0; this.rise = 0; this.walkT = 0;
     g.visible = false; world.scene.add(g);
-    void VC;
   }
   spawn() { this.active = true; this.x = 0; this.z = -11.5; this.rise = 0; this.g.visible = true; this.world.hatch.visible = true; }
   despawn(cool = 60) { this.active = false; this.g.visible = false; this.cool = cool; }
