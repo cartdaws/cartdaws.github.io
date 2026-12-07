@@ -1,0 +1,52 @@
+// Everything the store says to you, and everything earlier shoppers left behind.
+
+export const NIGHTS_TO_SURVIVE = 5;
+
+// Found in order. Each one is a note from someone who was here before you.
+export const NOTES = [
+  'Day 1. Came in for a lamp. Couldn\'t find the way out. Asked a member of staff and it just smiled at me. Going to ask again tomorrow.\n\n— M.',
+  'They don\'t move while you watch them. I tested it. Stared at one for an hour until my eyes watered.\n\nIt was closer when I blinked.',
+  'If you hear CLICKING, stop. Don\'t run. Crouch and wait.\n\nThe tall one in the suit can\'t see. It listens.',
+  'Wardrobes work. Under the beds works.\n\nBut not if they see you climb in. Ask me how I know. Actually, don\'t.',
+  'There\'s food on the shelves every morning. Who restocks it?\n\nI have never once seen a delivery.',
+  'Day 9. Walked in a straight line for six hours. The aisle numbers came round again. Aisle 23 three times.\n\nThe store is not a building. It is a loop.',
+  'Turn your torch off when you can. They see the light from much further away than they can see you.\n\nCrouch behind the sofas. Low things hide you if you are low too.',
+  'Found a family living in Bedrooms. Their little girl asked me if I was "staff yet".\n\nI didn\'t sleep that night. I don\'t think I have slept since.',
+  'Someone has written in pen under a restaurant table:\n\nCOLLECTION POINT OPENS ON THE SIXTH MORNING.',
+  'The announcer knows my name. It said it last night, very softly, between the chimes.\n\nI never told anyone in here my name.',
+  'Survive five nights and they call your number. That is what the old man said.\n\nThe next morning he was wearing red.',
+  'If you are reading this, I made it to the collection point. Or I am wearing red now.\n\nEither way, I\'m sorry. Keep going.\n\n— M.',
+];
+export const BLANK_NOTE = 'A receipt. Every line on it is blank except the last:\n\nTHANK YOU FOR STAYING.';
+
+// What the speakers say when the store closes, by night number.
+export const CLOSING = [
+  'Attention. The store is now closed. Please make your way to the nearest exit. Staff will assist you.',
+  'Attention. The store is now closed. Customers remaining in the store will be assisted.',
+  'Attention. Please remain still. Our night manager is on the floor.',
+  'Attention. The store has always been closed.',
+  'Attention. This is your final night as a customer.',
+];
+
+// What they say when it opens again, by day number (day 2 onwards).
+export const OPENING = [
+  null,
+  'Good morning. The store is now open. Thank you for staying with us.',
+  'Good morning. We noticed you stayed the night. That\'s alright. Many do.',
+  'Good morning. Today only, everything is on offer. Prices have never been lower.',
+  'Good morning. Have you considered a career with us? We provide the uniform.',
+];
+
+export const EXIT_OPEN =
+  'Good morning. Customer number one one four seven, your order is ready at the collection point. Please follow the arrows.';
+export const FINALE =
+  'Attention. Customer one one four seven is trying to leave. Staff, please assist.';
+
+// Played once around the middle of each day.
+export const MIDDAY = [
+  'The restaurant is now serving. Please do not ask what.',
+  'Would the owner of a blue car please return to it. It has been waiting a very long time.',
+  'A reminder that children must be supervised at all times. Unsupervised children will be assembled.',
+  'Lost something? Our lost and found department is full. Please stop losing things.',
+  'Thank you for shopping with us. You will be shopping with us for some time.',
+];

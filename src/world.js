@@ -71,9 +71,11 @@ const tmpColor = new THREE.Color();
 
 class Builder {
   constructor() {
-    this.lists = { solid: [], panel: [], sign: [] };
+    this.lists = { solid: [], panel: [], sign: [], lamp: [] };
     this.colliders = [];
     this.spots = [];
+    this.hides = [];
+    this.signs = [];
   }
 
   // Box centred at x,y,z. rot is a multiple of 90 degrees.
@@ -120,6 +122,7 @@ function placer(b, ox, oz, q) {
     b.box(list, x, y0 + h / 2, z, w, h, d, color, { rot, solid });
   };
   p.col = (lx, lz, w, d, h) => { const [x, z] = toWorld(lx, lz); b.collider(x, z, w, d, h, rot); };
+  p.hide = (type, lx, lz) => { const [x, z] = toWorld(lx, lz); b.hides.push({ type, x, z, fx: s, fz: c }); };
   p.spot = (lx, y, lz) => { const [x, z] = toWorld(lx, lz); b.spots.push([x, y, z]); };
   p.sub = (lx, lz, dq = 0) => { const [x, z] = toWorld(lx, lz); return placer(b, x, z, (q + dq) & 3); };
   return p;
@@ -152,13 +155,14 @@ const F = {
     p(-0.4, 0.55, -0.75, 0.6, 0.14, 0.38, WHITE);
     p(0.4, 0.55, -0.75, 0.6, 0.14, 0.38, WHITE);
     p.spot(0.6, 0.62, 0.6);
+    p.hide('bed', 0, 0);
   },
   nightstand(p, r) {
     const c = pick(r, [WHITE, ...WOOD]);
     p(0, 0, 0, 0.45, 0.55, 0.4, c, true);
     p(0, 0.3, 0.2, 0.36, 0.01, 0.01, DARK);
     p(0, 0.55, 0, 0.12, 0.3, 0.12, DARK);
-    p(0, 0.85, 0, 0.3, 0.2, 0.3, 0xf2e6c8);
+    p(0, 0.85, 0, 0.3, 0.2, 0.3, 0xffe2b0, false, 'lamp');
     p.spot(0.12, 0.55, 0.08);
   },
   wardrobe(p, r) {
@@ -167,6 +171,7 @@ const F = {
     p(0, 0.05, 0.301, 0.012, 2.0, 0.01, shade(c, 0.6));
     p(-0.08, 1.0, 0.31, 0.03, 0.3, 0.03, DARK);
     p(0.08, 1.0, 0.31, 0.03, 0.3, 0.03, DARK);
+    p.hide('wardrobe', 0, 0);
   },
   table(p, r, chairs = 4) {
     const wood = pick(r, WOOD);
@@ -222,7 +227,7 @@ const F = {
   floorLamp(p, r) {
     p(0, 0, 0, 0.3, 0.03, 0.3, DARK);
     p(0, 0, 0, 0.04, 1.5, 0.04, DARK);
-    p(0, 1.45, 0, 0.36, 0.3, 0.36, pick(r, [0xf2e6c8, 0xe8dcc8, WHITE]));
+    p(0, 1.45, 0, 0.36, 0.3, 0.36, pick(r, [0xffe2b0, 0xffd9a0, 0xfff0d8]), false, 'lamp');
   },
   plant(p, r) {
     p(0, 0, 0, 0.35, 0.35, 0.35, pick(r, [WHITE, 0xb26b4a, DARK]), true);
@@ -301,6 +306,7 @@ function showroom(b, r, cx, cz, forcedQ) {
     F.cubeShelf(p.sub(0, back + 3.6, 2), r);
     F.plant(p.sub(3.5, back + 3.4), r);
   }
+  return { living: 'LIVING ROOMS', bedroom: 'BEDROOMS', kitchen: 'KITCHENS', office: 'WORKSPACES' }[kind];
 }
 
 function rack(b, r, x, z, alongX, len) {
@@ -350,6 +356,7 @@ function warehouse(b, r, cx, cz) {
     else rack(b, r, cx + o, cz, false, len);
   }
   b.box('solid', cx, 0.003, cz, len, 0.006, len, 0x8f8b82, { ao: false });
+  return `SELF SERVE \u00b7 AISLE ${(hash(cx, cz, 3) % 80) + 1}`;
 }
 
 function marketHall(b, r, cx, cz) {
@@ -366,6 +373,7 @@ function marketHall(b, r, cx, cz) {
     b.box('solid', x, 1.8, z + 0.8, 0.5, 0.3, 0.02, 0xd8b23a);
     if (r() < 0.4) b.spots.push([x + 0.5, 0.7, z - 0.5]);
   }
+  return 'MARKET HALL';
 }
 
 function cafeteria(b, r, cx, cz) {
@@ -373,6 +381,7 @@ function cafeteria(b, r, cx, cz) {
   for (const [sx, sz] of [[-2.8, -2.8], [2.8, -2.8], [-2.8, 2.8], [2.8, 2.8], [0, 0]]) {
     F.table(placer(b, cx + sx, cz + sz, Math.floor(r() * 2)), r);
   }
+  return 'RESTAURANT';
 }
 
 function pallets(b, r, cx, cz) {
@@ -389,10 +398,37 @@ function pallets(b, r, cx, cz) {
     }
     if (r() < 0.3) b.spots.push([x, y, z]);
   }
+  return 'WAREHOUSE';
+}
+
+// The one way out. It only exists once you have survived long enough.
+function collectionPoint(b, cx, cz) {
+  b.box('solid', cx, 0.003, cz, INNER * 2, 0.006, INNER * 2, 0xd8d4cc, { ao: false });
+  // counter
+  b.box('solid', cx, 0.5, cz - 1, 4.4, 1.0, 0.8, 0xd8b23a, { solid: true });
+  b.box('solid', cx, 1.02, cz - 1, 4.5, 0.04, 0.9, WHITE);
+  // back wall with the real door
+  b.box('solid', cx, 1.6, cz - INNER + 0.1, INNER * 2, 3.2, 0.2, WHITE, { solid: true });
+  b.box('solid', cx, 1.2, cz - INNER + 0.21, 1.4, 2.4, 0.02, DARK);
+  b.box('panel', cx, 1.2, cz - INNER + 0.23, 1.2, 2.25, 0.02, 0xfff6e0);
+  b.box('sign', cx, 2.75, cz - INNER + 0.26, 1.2, 0.42, 0.06, 0);
+  for (const sx of [-3, 3]) b.box('panel', cx + sx, 3.0, cz - INNER + 0.22, 1.6, 0.5, 0.02, 0xd8b23a);
 }
 
 // ---------------------------------------------------------------- chunk
-function buildCell(cx, cz) {
+function arrow(b, ax, az, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const at = (u, v) => [ax + u * c - v * s, az - u * s - v * c];
+  const piece = (u, v, w, d, extra) => {
+    const [x, z] = at(u, v);
+    b.box('solid', x, 0.002, z, w, 0.003, d, 0xe9e6dc, { rot: ang + extra, ao: false });
+  };
+  piece(0, 0, 1.2, 0.22, 0);
+  piece(0.6, 0.18, 0.6, 0.18, -0.785);
+  piece(0.6, -0.18, 0.6, 0.18, 0.785);
+}
+
+function buildCell(cx, cz, exit) {
   const r = rng(hash(cx, cz));
   const b = new Builder();
   const X = cx * CELL, Z = cz * CELL;
@@ -425,32 +461,74 @@ function buildCell(cx, cz) {
   }
 
   // floor arrows in the walkway
-  if (r() < 0.55) {
-    const dir = r() < 0.5 ? 1 : -1;
-    const ax = X + (r() - 0.5) * 8, az = Z - CELL / 2 + (r() - 0.5) * 1.2;
-    b.box('solid', ax, 0.002, az, 1.2, 0.003, 0.22, 0xe9e6dc, { ao: false });
-    b.box('solid', ax + dir * 0.6, 0.002, az + 0.18, 0.6, 0.003, 0.18, 0xe9e6dc, { rot: dir * 0.785, ao: false });
-    b.box('solid', ax + dir * 0.6, 0.002, az - 0.18, 0.6, 0.003, 0.18, 0xe9e6dc, { rot: -dir * 0.785, ao: false });
+  // once the way out exists, every arrow points to it
+  const arrowRoll = r(), dirRoll = r(), axRoll = r(), azRoll = r();
+  if (arrowRoll < 0.55 || exit) {
+    const ax = X + (axRoll - 0.5) * 8, az = Z - CELL / 2 + (azRoll - 0.5) * 1.2;
+    let ang = dirRoll < 0.5 ? 0 : Math.PI;
+    if (exit) ang = Math.atan2(-(exit.cz * CELL - az), exit.cx * CELL - ax);
+    arrow(b, ax, az, ang);
   }
 
   // department
   const isStart = cx === 0 && cz === 0;
+  const isExit = exit && exit.cx === cx && exit.cz === cz;
   const roll = r();
-  if (isStart) showroom(b, r, X, Z, 1);
-  else if (roll < 0.38) showroom(b, r, X, Z);
-  else if (roll < 0.68) warehouse(b, r, X, Z);
-  else if (roll < 0.8) marketHall(b, r, X, Z);
-  else if (roll < 0.9) cafeteria(b, r, X, Z);
-  else pallets(b, r, X, Z);
+  let dept;
+  if (isExit) { collectionPoint(b, X, Z); dept = 'COLLECTION POINT'; }
+  else if (isStart) dept = showroom(b, r, X, Z, 1);
+  else if (roll < 0.38) dept = showroom(b, r, X, Z);
+  else if (roll < 0.68) dept = warehouse(b, r, X, Z);
+  else if (roll < 0.8) dept = marketHall(b, r, X, Z);
+  else if (roll < 0.9) dept = cafeteria(b, r, X, Z);
+  else dept = pallets(b, r, X, Z);
 
-  // food
-  let item = null;
-  if (!isStart && b.spots.length && r() < 0.45) {
-    const s = pick(r, b.spots);
-    item = { pos: new THREE.Vector3(s[0], s[1], s[2]), food: pick(r, FOODS) };
+  // hanging department sign
+  if (dept && (isExit || r() < 0.6)) {
+    const rotQ = r() < 0.5 ? 0 : Math.PI / 2;
+    b.signs.push({ text: dept, x: X, y: 3.85, z: Z, rot: rotQ });
   }
-  return { b, item };
+
+  // things to pick up: food, batteries, and notes left by earlier shoppers
+  const items = [];
+  const spots = b.spots.slice();
+  const take = () => spots.splice(Math.floor(r() * spots.length), 1)[0];
+  if (!isStart && !isExit) {
+    if (spots.length && r() < 0.42) items.push({ kind: 'food', at: take(), food: pick(r, FOODS) });
+    if (spots.length && r() < 0.17) items.push({ kind: 'battery', at: take() });
+    if (spots.length && r() < 0.1) items.push({ kind: 'note', at: take() });
+  }
+  return { b, items };
 }
+
+// ---------------------------------------------------------------- sign textures
+const signCache = new Map();
+function signMaterial(text) {
+  if (signCache.has(text)) return signCache.get(text);
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 112;
+  const g = c.getContext('2d');
+  const gold = text === 'COLLECTION POINT';
+  g.fillStyle = gold ? '#d8b23a' : '#f1eee6'; g.fillRect(0, 0, 512, 112);
+  g.fillStyle = gold ? '#1d1d1f' : '#2a2a2d';
+  g.font = 'bold 50px Helvetica, Arial, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 256, 58, 480);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  const m = new THREE.MeshLambertMaterial({ map: t });
+  signCache.set(text, m);
+  return m;
+}
+const signGeo = new THREE.BoxGeometry(2.6, 0.56, 0.05);
+const wireGeo = new THREE.BoxGeometry(0.015, 1, 0.015);
+const wireMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+const ITEM_GEO = {
+  food: new THREE.BoxGeometry(0.16, 0.2, 0.1),
+  battery: new THREE.CylinderGeometry(0.035, 0.035, 0.13, 10),
+  note: new THREE.BoxGeometry(0.21, 0.006, 0.28),
+};
 
 // ---------------------------------------------------------------- world
 export class World {
@@ -460,13 +538,20 @@ export class World {
     this.eaten = new Set();
     this.solidMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.signMat = new THREE.MeshBasicMaterial({ map: makeExitTexture() });
-    this.light = 1;
+    this.lampMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    this.exit = null; // { cx, cz } once the way out exists
+  }
+
+  // Put the way out in a cell and rebuild everything so the arrows point to it.
+  openExit(cx, cz) {
+    this.exit = { cx, cz };
+    for (const k of [...this.chunks.keys()]) this.unload(k);
   }
 
   key(cx, cz) { return cx + ',' + cz; }
 
   load(cx, cz) {
-    const { b, item } = buildCell(cx, cz);
+    const { b, items } = buildCell(cx, cz, this.exit);
     const group = new THREE.Group();
     const panelMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     const add = (list, mat) => {
@@ -478,28 +563,49 @@ export class World {
     add('solid', this.solidMat);
     add('panel', panelMat);
     add('sign', this.signMat);
-    const chunk = {
-      cx, cz, group, panelMat, colliders: b.colliders,
-      flicker: rng(hash(cx, cz, 7))() < 0.12, phase: Math.random() * 100,
-      item: null,
-    };
-    const k = this.key(cx, cz);
-    if (item && !this.eaten.has(k)) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(0.16, 0.2, 0.1),
-        new THREE.MeshLambertMaterial({ color: item.food.color, emissive: item.food.color, emissiveIntensity: 0.35 }),
-      );
-      m.position.copy(item.pos).add(new THREE.Vector3(0, 0.1, 0));
+    add('lamp', this.lampMat);
+    for (const sg of b.signs) {
+      const m = new THREE.Mesh(signGeo, signMaterial(sg.text));
+      m.position.set(sg.x, sg.y, sg.z);
+      m.rotation.y = sg.rot;
       group.add(m);
-      chunk.item = { mesh: m, food: item.food, key: k, baseY: m.position.y };
+      for (const off of [-1.1, 1.1]) {
+        const w = new THREE.Mesh(wireGeo, wireMat);
+        const ox = Math.cos(sg.rot) * off, oz = -Math.sin(sg.rot) * off;
+        const len = CEIL - sg.y - 0.28;
+        w.scale.y = len;
+        w.position.set(sg.x + ox, sg.y + 0.28 + len / 2, sg.z + oz);
+        group.add(w);
+      }
     }
+    const k = this.key(cx, cz);
+    const chunk = {
+      cx, cz, group, panelMat, colliders: b.colliders, hides: b.hides,
+      flicker: rng(hash(cx, cz, 7))() < 0.12, phase: Math.random() * 100,
+      items: [],
+    };
+    items.forEach((it, i) => {
+      const key = k + ':' + i;
+      if (this.eaten.has(key)) return;
+      const color = it.kind === 'food' ? it.food.color : it.kind === 'battery' ? 0xd8b23a : 0xf4f0e2;
+      const m = new THREE.Mesh(ITEM_GEO[it.kind], new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: it.kind === 'note' ? 0.25 : 0.35 }));
+      const h = it.kind === 'food' ? 0.1 : it.kind === 'battery' ? 0.065 : 0.004;
+      m.position.set(it.at[0], it.at[1] + h, it.at[2]);
+      if (it.kind === 'note') m.rotation.y = Math.random() * Math.PI;
+      group.add(m);
+      chunk.items.push({ mesh: m, kind: it.kind, food: it.food, key, baseY: m.position.y, chunk });
+    });
     this.scene.add(group);
     this.chunks.set(k, chunk);
   }
 
   unload(k) {
     const c = this.chunks.get(k);
-    c.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    c.group.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.geometry.type === 'BufferGeometry') o.geometry.dispose(); // merged per chunk; shared ones stay
+    });
+    for (const it of c.items) it.mesh.material.dispose();
     c.panelMat.dispose();
     this.scene.remove(c.group);
     this.chunks.delete(k);
@@ -528,6 +634,7 @@ export class World {
       }
       c.panelMat.color.setScalar(v);
     }
+    this.lampMat.color.setScalar(0.75 + night * 0.9);
   }
 
   *nearChunks(x, z) {
@@ -558,7 +665,7 @@ export class World {
   }
 
   // Line of sight at eye height: blocked by anything taller than 1.4 m.
-  sightClear(ax, az, bx, bz) {
+  sightClear(ax, az, bx, bz, minH = 1.4) {
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
     const seen = new Set();
     for (const [sx, sz] of [[ax, az], [mx, mz], [bx, bz]]) {
@@ -566,7 +673,7 @@ export class World {
         if (seen.has(c)) continue;
         seen.add(c);
         for (const b of c.colliders) {
-          if (b.h < 1.4) continue;
+          if (b.h < minH) continue;
           if (segHitsBox(ax, az, bx, bz, b)) return false;
         }
       }
@@ -582,18 +689,27 @@ export class World {
 
   items() {
     const out = [];
-    for (const c of this.chunks.values()) if (c.item) out.push(c);
+    for (const c of this.chunks.values()) out.push(...c.items);
     return out;
   }
 
-  eat(chunk) {
-    this.eaten.add(chunk.item.key);
-    chunk.group.remove(chunk.item.mesh);
-    chunk.item.mesh.geometry.dispose();
-    chunk.item.mesh.material.dispose();
-    const food = chunk.item.food;
-    chunk.item = null;
-    return food;
+  hides(x, z) {
+    const out = [];
+    for (const c of this.nearChunks(x, z)) out.push(...c.hides);
+    return out;
+  }
+
+  take(item) {
+    this.eaten.add(item.key);
+    const c = item.chunk;
+    c.group.remove(item.mesh);
+    item.mesh.material.dispose();
+    c.items = c.items.filter((i) => i !== item);
+  }
+
+  exitDoor() {
+    if (!this.exit) return null;
+    return { x: this.exit.cx * CELL, z: this.exit.cz * CELL - INNER + 0.6 };
   }
 }
 
