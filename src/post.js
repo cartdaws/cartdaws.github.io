@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
@@ -51,13 +52,26 @@ export function makePost(renderer, scene, camera) {
   const size = renderer.getSize(new THREE.Vector2());
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
+  // contact shadows under furniture and in corners (high quality only)
+  const ao = new GTAOPass(scene, camera, size.x, size.y);
+  ao.blendIntensity = 0.9;
+  ao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.5, thickness: 1.5, scale: 1.25, samples: 12, distanceFallOff: 1 });
+  ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 8 });
+  ao.enabled = false;
+  // light shafts and other see-through effects stay out of the depth it reads
+  const hide = ao._overrideVisibility.bind(ao);
+  ao._overrideVisibility = function () {
+    hide();
+    this.scene.traverse((o) => { if (o.userData.noAO && o.visible) { o.visible = false; this._visibilityCache.push(o); } });
+  };
+  composer.addPass(ao);
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.55, 0.5, 1.6);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const horror = new ShaderPass(HorrorShader);
   composer.addPass(horror);
   return {
-    composer, bloom, horror,
+    composer, bloom, horror, ao,
     setPixelRatio(pr) { composer.setPixelRatio(pr); },
     resize(w, h) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); },
     render(dt, { time, chase, fear, night }) {

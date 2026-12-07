@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>FLATPACK</title>
+  <title>ASSEMBLY REQUIRED</title>
 </head>
 <body>
   <div id="app"></div>
@@ -18,6 +18,7 @@
     <div id="top">
       <div id="day">DAY 1</div>
       <div id="clock">10:00</div>
+      <div id="parts"></div>
       <div id="notes"></div>
     </div>
     <div id="bars">
@@ -33,6 +34,7 @@
     <div id="crosshair"></div>
     <div id="hint"></div>
     <div id="prompt"></div>
+    <div id="progress" hidden><div></div></div>
     <div id="pa"></div>
     <div id="note" hidden>
       <div class="paper">
@@ -57,10 +59,11 @@
   <div id="rotate"><p>Turn your device sideways<br /><span>The store is wider than it looks.</span></p></div>
 
   <div id="title" class="screen">
-    <h1>FLATPACK</h1>
+    <h1>ASSEMBLY<br /><span class="tape">REQUIRED</span></h1>
     <p class="tag">You only came in for a lamp.</p>
-    <p class="hint">The store has no exit. The staff are helpful while it is open.<br />
-      When it closes, hide, keep quiet, keep eating, and never look away from the mannequins. Survive five nights.</p>
+    <p class="hint">The store has no exit. You will have to build one.<br />
+      The door comes flat-packed in five parts, scattered across a store that never ends. Follow the arrows, keep eating,
+      hide when it closes, and never look away from the mannequins.</p>
     <p class="controls kb-only">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight &middot; G or right click throw<br />
       Gamepad: left stick move &middot; right stick look &middot; A use &middot; B crouch &middot; X throw &middot; Y light &middot; LT run<br />Headphones recommended.</p>
     <p class="controls touch-only">Left thumb moves &middot; drag on the right to look &middot; buttons to use, hide, throw and crouch<br />Headphones recommended.</p>
@@ -81,7 +84,8 @@
     </div>
     <p class="controls"><span class="kb-only">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight &middot; G throw<br /></span>
       Running is loud. Light carries, and the lights that still work give you away. Clerks can't see behind them.<br />
-      Low furniture hides you when you crouch. Mannequins only move when nothing is looking at them.</p>
+      Low furniture hides you when you crouch. Mannequins only move when nothing is looking at them.<br />
+      Floor arrows point to your next part. Assembling the exit is loud.</p>
     <div class="buttons">
       <button id="resume" class="go">Keep shopping</button>
       <button id="fs2" class="go">Full screen</button>
@@ -99,7 +103,7 @@
   </div>
 
   <div id="win" class="screen" hidden>
-    <h2>YOU FOUND THE WAY OUT</h2>
+    <h2>YOU BUILT THE WAY OUT</h2>
     <p class="tag">Thank you for shopping with us. Please come again.</p>
     <p id="win-sub"></p>
     <p class="go"><span class="kb-only">Click</span><span class="touch-only">Tap</span> to go back in</p>

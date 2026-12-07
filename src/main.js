@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { World, CELL, hash, rng, ITEM_GEO } from './world.js';
-import { Staff, Mannequin } from './enemies.js';
+import { Staff, Mannequin, Regular } from './enemies.js';
 import { Sound, announce, staffVoice } from './audio.js';
 import { makePost } from './post.js';
 import { Input, isTouchDevice } from './input.js';
@@ -95,15 +95,15 @@ const ui = Object.fromEntries([
   'title', 'pause', 'death', 'win', 'hud', 'clock', 'day', 'goal', 'hunger', 'stamina', 'battery',
   'prompt', 'pa', 'death-text', 'death-sub', 'win-sub', 'note', 'note-text', 'note-count',
   'notes', 'noise', 'light', 'carry', 'hide-mask', 'best', 'sens', 'vol', 'resume', 'retry', 'newgame', 'flashout',
-  'quality', 'quality-now', 'hint', 'fs1', 'fs2', 'touch',
+  'quality', 'quality-now', 'hint', 'fs1', 'fs2', 'touch', 'parts', 'progress',
 ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(id)]));
 
-const settings = { sens: 1, vol: 0.9, quality: 'auto', ...store.get('flatpack-settings', {}) };
+const settings = { sens: 1, vol: 0.9, quality: 'auto', ...store.get('assembly-settings', {}) };
 ui.sens.value = settings.sens;
 ui.vol.value = settings.vol;
 ui.quality.value = settings.quality;
 sound.setVolume(settings.vol);
-const saveSettings = () => store.set('flatpack-settings', settings);
+const saveSettings = () => store.set('assembly-settings', settings);
 ui.sens.addEventListener('input', () => { settings.sens = +ui.sens.value; saveSettings(); });
 ui.vol.addEventListener('input', () => { settings.vol = +ui.vol.value; sound.setVolume(settings.vol); saveSettings(); });
 ui.quality.addEventListener('change', () => {
@@ -115,9 +115,9 @@ ui.quality.addEventListener('change', () => {
 // Three tiers. "Auto" starts high on computers and medium on phones and
 // tablets, then steps down if frames get slow.
 const TIERS = {
-  high: { pr: Math.min(devicePixelRatio, 1.5), shadows: 1024, bloom: true, radius: 3, dust: true },
-  medium: { pr: Math.min(devicePixelRatio, 1), shadows: 512, bloom: true, radius: 3, dust: true },
-  low: { pr: Math.min(devicePixelRatio, 0.75), shadows: 0, bloom: false, radius: 2, dust: false },
+  high: { pr: Math.min(devicePixelRatio, 1.5), shadows: 1024, bloom: true, radius: 3, dust: true, ao: true, shafts: true },
+  medium: { pr: Math.min(devicePixelRatio, 1), shadows: 512, bloom: true, radius: 3, dust: true, ao: false, shafts: true },
+  low: { pr: Math.min(devicePixelRatio, 0.75), shadows: 0, bloom: false, radius: 2, dust: false, ao: false, shafts: false },
 };
 let tier = 'high', Q = TIERS.high;
 function applyQuality(name) {
@@ -125,6 +125,8 @@ function applyQuality(name) {
   renderer.setPixelRatio(Q.pr);
   post.setPixelRatio(Q.pr);
   post.bloom.enabled = Q.bloom;
+  post.ao.enabled = Q.ao && !params.has('noao');
+  world.shafts = Q.shafts;
   if (Q.shadows && flash.shadow.mapSize.x !== Q.shadows) {
     flash.shadow.mapSize.set(Q.shadows, Q.shadows);
     flash.shadow.map?.dispose(); flash.shadow.map = null;
@@ -147,8 +149,8 @@ function autoQuality(dt) {
   } else slowSince = 0;
 }
 
-const best = Number(store.get('flatpack-best', 0));
-if (best > 0) ui.best.textContent = `Your best: ${best} night${best === 1 ? '' : 's'}`;
+const best = store.get('assembly-best', null);
+if (best) ui.best.textContent = best.won ? `You got out in ${best.days} day${best.days === 1 ? '' : 's'}` : `Your best: ${best.parts} of ${STORY.PARTS} parts`;
 
 const player = {
   pos: new THREE.Vector3(CELL / 2, 0, 0),
@@ -166,6 +168,7 @@ let phaseT = 0;
 let night = false, nightK = 0;
 let dayNum = Number(params.get('day') || 1), nightsSurvived = dayNum - 1;
 let staff = [];
+let regulars = [];
 let spawnTimer = 0;
 let chasing = false, heartLevel = 0;
 let middaySaid = false;
@@ -175,6 +178,10 @@ let noises = [], noiseId = 0;
 let projectiles = [], shards = [];
 let dying = null;
 let checkpoint = null;
+// the way out: five flat-pack parts, then assembly at the collection point
+let parts = 0, partWaiting = false, partTimer = 0;
+let assembly = 0, doorOpen = false, hammerT = 0, assemblingSaid = false, assemblingNow = false;
+let doorModel = null;
 if (params.has('night')) phaseT = DAY_LEN - 3;
 
 // ---------------------------------------------------------------- input
@@ -221,6 +228,7 @@ function startGame() {
   sound.chime();
   saveCheckpoint();
   pa('Welcome. The store is open. We hope you find everything you need.');
+  partTimer = 8;
   if (input.device !== 'touch') setTimeout(() => {
     if (input.lockFailed && mode === 'play') showHint('Hold the left mouse button and drag to look around.');
   }, 600);
@@ -300,6 +308,7 @@ function clockText() {
 }
 
 function advanceClock(dt) {
+  if (partTimer > 0 && (partTimer -= dt) <= 0) placePart();
   if (finale) return;
   phaseT += dt;
   if (!night && !middaySaid && phaseT > DAY_LEN * 0.5) {
@@ -312,14 +321,37 @@ function advanceClock(dt) {
     sound.chime();
     pa(STORY.CLOSING[Math.min(dayNum - 1, STORY.CLOSING.length - 1)]);
     wakeMannequins();
+    if (partWaiting) partTimer = 9;
   } else if (night && phaseT >= NIGHT_LEN) {
     night = false; phaseT = 0; dayNum++; nightsSurvived++; middaySaid = false;
     sound.chime();
-    if (nightsSurvived >= STORY.NIGHTS_TO_SURVIVE) openExit();
-    else pa(STORY.OPENING[Math.min(dayNum - 1, STORY.OPENING.length - 1)]);
+    pa(STORY.OPENING[Math.min(dayNum - 1, STORY.OPENING.length - 1)] || 'Good morning. The store is open.');
     for (const m of allMannequins()) m.alive = false;
+    if (partWaiting) partTimer = 8;
     saveCheckpoint();
   }
+}
+
+// Put the next part somewhere a walk away. Night parts are further.
+function placePart() {
+  const n = parts + 1;
+  const pcx = Math.round(player.pos.x / CELL), pcz = Math.round(player.pos.z / CELL);
+  const reach = (night ? 3 : 2) + (n > 2 ? 1 : 0) + (Math.random() < 0.5 ? 1 : 0);
+  let cx = pcx + reach, cz = pcz;
+  for (let i = 0; i < 30; i++) {
+    const a = Math.random() * Math.PI * 2;
+    cx = pcx + Math.round(Math.cos(a) * reach); cz = pcz + Math.round(Math.sin(a) * reach);
+    if (!(cx === 0 && cz === 0) && Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) >= 2) break;
+  }
+  world.setPart({ cx, cz, n });
+  partWaiting = false;
+  sound.chime();
+  pa(STORY.PART_READY[n - 1]);
+}
+
+function partSpot() {
+  const p = world.part;
+  return p ? { x: p.cx * CELL + 1.6, z: p.cz * CELL - CELL / 2 + 0.2 } : null;
 }
 
 function openExit() {
@@ -328,7 +360,51 @@ function openExit() {
   world.openExit(pcx + dx, pcz + dz);
   world.update(player.pos.x, player.pos.z, 49);
   middaySaid = true;
+  assembly = 0; doorOpen = false; assemblingSaid = false;
+  buildDoorModel();
   pa(STORY.EXIT_OPEN);
+  saveCheckpoint();
+}
+
+// The exit, flat-packed. It builds itself up in front of the light as you
+// assemble it, then swings open.
+const doorMat = new THREE.MeshLambertMaterial({ color: 0xd9d2c0 });
+const doorDark = new THREE.MeshLambertMaterial({ color: 0x2a2a2d });
+function buildDoorModel() {
+  if (doorModel) scene.remove(doorModel.group);
+  doorModel = null;
+  const door = world.exitDoor();
+  if (!door) return;
+  const g = new THREE.Group();
+  g.position.set(door.x, 0, door.z - 0.32);
+  const piece = (w, h, d, x, y, z, mat = doorMat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  const hinge = new THREE.Group(); hinge.position.set(-0.6, 0, 0);
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.22, 0.05), doorMat); leaf.position.set(0.59, 1.13, 0); leaf.castShadow = true;
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.06), doorDark); handle.position.set(1.04, 1.05, 0.05);
+  hinge.add(leaf, handle);
+  const pieces = [
+    piece(0.08, 2.32, 0.12, -0.66, 1.16, 0),
+    piece(0.08, 2.32, 0.12, 0.66, 1.16, 0),
+    piece(1.4, 0.08, 0.12, 0, 2.28, 0),
+    hinge,
+  ];
+  g.add(hinge);
+  const box = (i) => piece(1.0, 0.16, 0.6, -1.6 + (i % 2) * 0.1, 0.08 + i * 0.165, 0.8, doorMat);
+  const boxes = [0, 1, 2, 3, 4].map(box);
+  for (const b of boxes) b.material = new THREE.MeshLambertMaterial({ color: 0xb48a55 });
+  scene.add(g);
+  doorModel = { group: g, pieces, boxes, hinge, handle };
+  updateDoorModel(0);
+}
+function updateDoorModel(dt) {
+  if (!doorModel) return;
+  // left post, right post, lintel, then the leaf, as the boxes get used up
+  [0.02, 0.25, 0.5].forEach((at, i) => { doorModel.pieces[i].visible = assembly > at; });
+  doorModel.boxes.forEach((b, i) => { b.visible = i >= Math.ceil(assembly * 5); });
+  doorModel.hinge.visible = assembly > 0.75;
+  doorModel.hinge.scale.y = Math.min(1, Math.max(0.05, (assembly - 0.75) * 4));
+  const want = doorOpen ? -1.75 : 0;
+  doorModel.hinge.rotation.y += (want - doorModel.hinge.rotation.y) * Math.min(1, dt * 1.5);
 }
 
 function startFinale() {
@@ -347,6 +423,7 @@ function saveCheckpoint() {
     hunger: Math.max(player.hunger, 60), battery: Math.max(player.battery, 50),
     notes: player.notes, carry: player.carry,
     x: player.pos.x, z: player.pos.z, yaw: player.yaw,
+    parts, partWaiting, part: world.part,
   };
 }
 
@@ -355,6 +432,7 @@ function retryDay() {
   const c = checkpoint;
   for (const s of staff) { s.hum?.stop(); s.remove(); }
   staff = [];
+  clearRegulars();
   for (const p of projectiles) scene.remove(p.mesh);
   for (const s of shards) scene.remove(s.mesh);
   projectiles = []; shards = []; noises = [];
@@ -366,9 +444,13 @@ function retryDay() {
   });
   player.pos.set(c.x, 0, c.z);
   world.exit = c.exit;
+  world.part = c.part;
   world.eaten = new Set(c.eaten);
+  parts = c.parts; partWaiting = c.partWaiting; partTimer = c.partWaiting ? 7 : 0;
+  assembly = 0; doorOpen = false; assemblingSaid = false; assemblingNow = false;
   for (const k of [...world.chunks.keys()]) world.unload(k);
   world.update(player.pos.x, player.pos.z, 49);
+  buildDoorModel();
   closeNote();
   ui.hideMask.hidden = true;
   sound.init();
@@ -466,10 +548,27 @@ function updatePlayer(dt, inp) {
     if (l.intensity > 1 && Math.hypot(l.position.x - player.pos.x, l.position.z - player.pos.z) < 3.8) player.lit = true;
 
   const door = world.exitDoor();
+  assemblingNow = false;
   if (door) {
     const d = Math.hypot(door.x - player.pos.x, door.z - player.pos.z);
     if (!finale && d < 22) startFinale();
-    if (d < 1.3) win();
+    if (!doorOpen && d < 2.6 && inp.use && !moving) {
+      assemblingNow = true;
+      if (!assemblingSaid) { assemblingSaid = true; pa(STORY.ASSEMBLING); }
+      assembly = Math.min(1, assembly + dt / 9);
+      player.noise = Math.max(player.noise, 14);
+      if ((hammerT -= dt) <= 0) {
+        hammerT = 0.5 + Math.random() * 0.25;
+        sound.hammer();
+        noise(door.x, door.z, 26);
+      }
+      if (assembly >= 1) {
+        doorOpen = true;
+        sound.door(); sound.chime();
+        pa('The door is open. Go.', false);
+      }
+    }
+    if (doorOpen && d < 1.3) win();
   }
 }
 
@@ -497,6 +596,7 @@ function describe(t) {
   if (t.kind === 'food') return `${k} eat ${t.info.name}`;
   if (t.kind === 'battery') return `${k} take batteries`;
   if (t.kind === 'throwable') return player.carry >= MAX_CARRY ? 'Your hands are full' : `${k} take the ${t.info.name}`;
+  if (t.kind === 'part') return `${k} take part ${t.info.n} of ${STORY.PARTS}`;
   return `${k} read note`;
 }
 
@@ -517,6 +617,13 @@ function interact() {
     player.battery = Math.min(100, player.battery + 55);
     sound.pickup();
     pa('Batteries. The flashlight will last longer.', false);
+  } else if (t.kind === 'part') {
+    parts++;
+    world.part = null;
+    sound.box();
+    player.noiseBoost = 6;
+    if (parts >= STORY.PARTS) openExit();
+    else { partWaiting = true; pa(STORY.PART_TAKEN(parts, night)); }
   } else if (t.kind === 'throwable') {
     player.carry++;
     sound.pickup();
@@ -653,13 +760,63 @@ function staffCtx(dt) {
     dt, time, night, player, world, sound, noises, canSee,
     nightAge: night ? phaseT : 0,
     budget: { n: 2 },
-    say,
+    say, noise, inBeam,
     chaseSpeed: Math.min(4.6 + dayNum * 0.25, 6.0) + (finale ? 0.4 : 0),
     visionRange: (player.flash ? 24 : 11) * (player.lit ? 1.6 : 1) * (player.crouch ? 0.6 : 1),
     onCatch: (s) => startDying(s),
-    onFound: (s) => startDying(s, true),
+    onFound: (s, searched) => startDying(s, searched ? 'search' : true),
   };
 }
+
+// ---------------------------------------------------------------- regulars
+// Is the flashlight beam on this point?
+function inBeam(pos, h = 1.3) {
+  if (!player.flash || flash.intensity <= 0 || player.hidden) return false;
+  camera.getWorldDirection(camFwd);
+  const dx = pos.x - camera.position.x, dy = h - camera.position.y, dz = pos.z - camera.position.z;
+  const d = Math.hypot(dx, dy, dz);
+  if ((dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) / d < 0.93) return false;
+  return world.sightClear(player.pos.x, player.pos.z, pos.x, pos.z, 1.4);
+}
+const wantedRegulars = () => (night && !finale && phaseT > 5 ? Math.min(1 + Math.floor((dayNum - 1) / 2), 3) : 0);
+function spawnRegular() {
+  const pcx = Math.round(player.pos.x / CELL), pcz = Math.round(player.pos.z / CELL);
+  for (let tries = 0; tries < 12; tries++) {
+    const ox = Math.floor(Math.random() * 5) - 2, oz = Math.floor(Math.random() * 5) - 2;
+    const vertical = Math.random() < 0.5, along = (Math.random() - 0.5) * 9, side = (Math.random() - 0.5) * 1.6;
+    const x = (pcx + ox) * CELL + (vertical ? CELL / 2 + side : along);
+    const z = (pcz + oz) * CELL + (vertical ? along : CELL / 2 + side);
+    const d = Math.hypot(x - player.pos.x, z - player.pos.z);
+    if (d < 9 || d > world.radius * CELL - 6) continue;
+    if (canSee({ x, z }, 1.5) || !world.isFree(x, z, 0.35)) continue;
+    const r = new Regular(scene, x, z);
+    r.yaw = Math.atan2(player.pos.x - x, player.pos.z - z) + (Math.random() - 0.5) * 2.5;
+    r.rig.root.rotation.y = r.yaw;
+    regulars.push(r);
+    return;
+  }
+}
+let screamsHeard = 0;
+function updateRegulars(ctx) {
+  let fear = 0;
+  if (regulars.length < wantedRegulars() && Math.random() < 0.02) spawnRegular();
+  for (const r of regulars) {
+    const res = r.update(ctx);
+    if (res.screamed) {
+      screamsHeard++;
+      if (screamsHeard === 1) setTimeout(() => pa('Attention. A customer has found someone. Staff, please assist.'), 900);
+    }
+    fear = Math.max(fear, res.screaming ? 1 : Math.min(1, r.stare / 1.5) * 0.8);
+  }
+  regulars = regulars.filter((r) => {
+    const d = Math.hypot(r.pos.x - player.pos.x, r.pos.z - player.pos.z);
+    const gone = r.gone || d > world.radius * CELL || (!night && r.screamT < 0);
+    if (gone) r.remove();
+    return !gone;
+  });
+  return fear;
+}
+function clearRegulars() { for (const r of regulars) r.remove(); regulars = []; }
 
 // ---------------------------------------------------------------- mannequins
 function allMannequins() {
@@ -708,6 +865,8 @@ function updateEnemies(dt) {
     if (mode !== 'play') return;
     if (night && m.alive && !m.seen) heart = Math.max(heart, Math.max(0, 1 - Math.hypot(m.pos.x - player.pos.x, m.pos.z - player.pos.z) / 15) * 0.7);
   }
+  heart = Math.max(heart, updateRegulars(ctx));
+  if (mode !== 'play') return;
   chasing = anyChase;
   heartLevel = heart;
   sound.heart(time, heart);
@@ -737,9 +896,11 @@ function updateEnemies(dt) {
 
 // ---------------------------------------------------------------- endings
 function recordBest() {
-  const b = Math.max(nightsSurvived, Number(store.get('flatpack-best', 0)));
-  store.set('flatpack-best', b);
-  return b;
+  const old = store.get('assembly-best', null) || { parts: 0 };
+  const now = mode === 'won' ? { parts: STORY.PARTS, won: true, days: dayNum } : { parts };
+  const better = now.won ? (!old.won || now.days < old.days) : (!old.won && now.parts > old.parts);
+  if (better) store.set('assembly-best', now);
+  return better ? now : old;
 }
 
 // The catch: a moment face to face before the screen goes.
@@ -771,7 +932,8 @@ function updateDying(dt) {
   ui.flashout.style.opacity = Math.min(1, Math.max(0, (dying.t - 0.8) * 3));
   if (dying.t > 1.3) {
     const k = dying.killer.kind;
-    const [title, sub] = dying.found ? ['THEY FOUND YOU', 'It watched you climb in.']
+    const [title, sub] = dying.found === 'search' ? ['THEY FOUND YOU', 'It checked the nearest hiding place. You were in it.']
+      : dying.found ? ['THEY FOUND YOU', 'It watched you climb in.']
       : k === 'manager' ? ['THE MANAGER HEARD YOU', 'It does not need to see.']
         : k === 'clerk' ? ['THE STORE IS CLOSED', 'Staff assisted you.']
           : ['YOU LOOKED AWAY', 'It only moves when nobody is watching.'];
@@ -785,9 +947,9 @@ function die(title, sub) {
   if (!dying) sound.death();
   dying = null;
   ui.flashout.style.opacity = 0;
-  const b = recordBest();
+  recordBest();
   ui.deathText.textContent = title;
-  ui.deathSub.textContent = `${sub}  Nights survived: ${nightsSurvived}. Best: ${b}.`;
+  ui.deathSub.textContent = `${sub}  Parts found: ${parts} of ${STORY.PARTS}. Nights survived: ${nightsSurvived}.`;
   ui.retry.textContent = `Try day ${checkpoint?.dayNum ?? 1} again`;
 }
 
@@ -797,7 +959,7 @@ function win() {
   sound.chime();
   recordBest();
   const mins = Math.floor(time / 60), secs = Math.floor(time % 60);
-  ui.winSub.textContent = `You were in the store for ${mins}m ${secs}s and read ${player.notes} of ${STORY.NOTES.length} notes.`;
+  ui.winSub.textContent = `You were in the store for ${dayNum} day${dayNum === 1 ? '' : 's'} (${mins}m ${secs}s of your life), survived ${nightsSurvived} night${nightsSurvived === 1 ? '' : 's'} and read ${player.notes} of ${STORY.NOTES.length} notes.`;
   announce('Thank you for shopping with us. Please come again.', 400);
 }
 
@@ -814,7 +976,7 @@ function updateLights() {
     if (!p || p.d > 26) { l.intensity = 0; return; }
     l.position.set(p.x, p.y, p.z);
     l.color.set(p.warm ? 0xffc890 : 0xdfe8ff);
-    l.intensity = p.level * (p.warm ? 14 : 9);
+    l.intensity = p.level * (p.warm ? 22 : 20);
   });
 }
 
@@ -860,6 +1022,9 @@ function frame(now) {
   flash.intensity = player.flash && !player.hidden && !flicker ? nightK * 24 : 0;
   flash.castShadow = nightK > 0.3 && Q.shadows > 0;
   world.setLight(nightK, time);
+  world.target = world.exit ? world.exitDoor() : partSpot();
+  world.updateArrows(dt, nightK);
+  updateDoorModel(dt);
   updateLights();
   sound.setNight(nightK);
   dustMat.opacity = 0.32 - nightK * 0.2;
@@ -874,10 +1039,12 @@ function frame(now) {
   if (mode === 'play') {
     ui.clock.textContent = finale ? '--:--' : clockText();
     ui.day.textContent = night ? `NIGHT ${dayNum}` : `DAY ${dayNum}`;
-    ui.goal.textContent = world.exit
-      ? 'Follow the arrows to the collection point'
-      : night ? `Survive until morning · ${nightsSurvived} of ${STORY.NIGHTS_TO_SURVIVE} nights`
-        : `Find food · ${nightsSurvived} of ${STORY.NIGHTS_TO_SURVIVE} nights survived`;
+    ui.goal.textContent = doorOpen ? 'Go through the door'
+      : world.exit ? 'Take the parts to the collection point · follow the arrows'
+        : world.part ? `Find part ${world.part.n} of ${STORY.PARTS} · follow the floor arrows`
+          : partWaiting ? (night ? 'Survive until morning · next part at opening' : 'Find food · next part at closing')
+            : 'Wait for your order';
+    ui.parts.innerHTML = Array.from({ length: STORY.PARTS }, (_, i) => `<i class="${i < parts ? 'got' : world.part && i === parts ? 'ready' : ''}"></i>`).join('');
     ui.hunger.style.width = Math.max(0, player.hunger) + '%';
     ui.stamina.style.width = player.stamina + '%';
     ui.battery.style.width = player.battery + '%';
@@ -890,7 +1057,13 @@ function frame(now) {
     ui.noise.textContent = player.hidden ? 'HIDDEN' : player.noise === 0 ? 'SILENT' : player.noise < 5 ? 'QUIET' : player.noise < 10 ? 'HEARD' : 'LOUD';
     ui.light.textContent = nightK > 0.5 && !player.hidden ? (player.lit ? 'IN LIGHT' : 'IN SHADOW') : '';
     ui.light.classList.toggle('lit', player.lit);
-    ui.prompt.textContent = readingNote ? `${keyName('use')} put the note down` : player.hidden ? `${keyName('use')} come out` : describe(target());
+    const door = world.exitDoor();
+    const nearDoor = door && !doorOpen && Math.hypot(door.x - player.pos.x, door.z - player.pos.z) < 2.6;
+    ui.prompt.textContent = readingNote ? `${keyName('use')} put the note down` : player.hidden ? `${keyName('use')} come out`
+      : nearDoor ? `Hold ${keyName('use')} to assemble the exit · ${Math.floor(assembly * 100)}%` : describe(target());
+    ui.progress.hidden = !nearDoor || assembly <= 0;
+    ui.progress.firstElementChild.style.width = assembly * 100 + '%';
+    ui.progress.classList.toggle('active', assemblingNow);
     if (hintTimer > 0 && (hintTimer -= dt) <= 0) ui.hint.classList.remove('show');
     if (paTimer > 0 && (paTimer -= dt) <= 0) ui.pa.classList.remove('show', 'voice');
   }
@@ -907,12 +1080,15 @@ window.__game = {
   setNight(v) { night = v; phaseT = 0; nightK = v ? 1 : 0; if (v) wakeMannequins(); },
   setPhase(t) { phaseT = t; },
   player, staff: () => staff, mannequins: allMannequins, world, interact, target, hide, unhide, throwItem, retryDay,
-  clearStaff() { for (const s of staff) { s.hum?.stop(); s.remove(); } staff = []; },
+  clearStaff() { for (const s of staff) { s.hum?.stop(); s.remove(); } staff = []; clearRegulars(); },
+  spawnRegular(x, z) { const r = new Regular(scene, x, z); regulars.push(r); return r; }, regulars: () => regulars,
   spawnAt(x, z, kind) { const s = new Staff(scene, x, z, kind); staff.push(s); return s; },
   spawnMannequin(x, z) {
     const m = new Mannequin(scene, { x, z, yaw: 0 }, Math.random);
     const c = world.chunkAt(x, z); (c.mqs ||= []).push(m); m.alive = true; return m;
   },
-  openExit, state: () => ({ mode, night, dayNum, nightsSurvived, finale }),
+  openExit, placePart, partSpot, state: () => ({ mode, night, dayNum, nightsSurvived, finale, parts, partWaiting, assembly, doorOpen }),
+  setParts(n) { parts = n; },
+  finishAssembly() { assembly = 1; doorOpen = true; },
   camera, input, applyQuality,
 };

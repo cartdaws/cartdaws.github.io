@@ -1,11 +1,14 @@
-# FLATPACK
+# ASSEMBLY REQUIRED
 
 A first-person horror game set in an endless flat-pack furniture megastore.
 
-You only came in for a lamp. The store has no exit. While it is open, the staff
-only move when you are not looking at them. When it closes, they hunt, and the
-mannequins start to move. Keep eating, hide, keep quiet, and survive five
-nights. Then your number is called.
+You only came in for a lamp. The store has no exit, so you will have to build
+one. The door comes flat-packed in five parts, scattered across a store that
+never ends. The floor arrows point to the next part. While the store is open,
+the staff only move when you are not looking at them. When it closes, they hunt,
+the mannequins start to move, and the regulars stand in the dark. Collect all
+five parts, take them to the collection point, and assemble your way out.
+Assembling is loud.
 
 ## Run it
 
@@ -32,9 +35,13 @@ Graphics quality (pause menu) is Auto by default: it starts high on computers an
 - **Wardrobes and beds** are hiding places, unless something sees you climb in.
 - **Throw** mugs, vases and plates to make a noise somewhere else. Everything that hears it goes to look.
 - **Food** keeps you alive, **batteries** keep the flashlight going, and **notes** tell you what happened to the last shoppers.
+- **Regulars** (from the first night) are customers who never left. They stand still in the walkways. Keep your flashlight on one for more than a second and it screams, and everything nearby comes to look. Mannequins need your light; regulars hate it.
+- **Parts** of the exit appear one at a time: a new one is ready each time the store opens or closes after you take the last. Night parts are further away.
+- **Assembly**: at the collection point, hold use to build the door. Every hammer blow is a noise. Progress is kept if you have to run.
+- Clerks that lose you sometimes check the nearest wardrobe or bed.
 - If you die, you can try the day again from that morning.
 
-Testing shortcuts: `?quick` (40-second days and nights), `?night` (start just before closing), `?day=6` (start on day six).
+Testing shortcuts: `?quick` (40-second days and nights), `?day=6` (start on day six), `?noao` (no ambient occlusion).
 
 ## Code
 

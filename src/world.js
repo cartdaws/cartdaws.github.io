@@ -58,20 +58,22 @@ function makeExitTexture() {
   return t;
 }
 
-function arrow(b, ax, az, ang) {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  const at = (u, v) => [ax + u * c - v * s, az - u * s - v * c];
-  const piece = (u, v, w, d, extra) => {
-    const [x, z] = at(u, v);
-    b.box('solid', x, 0.002, z, w, 0.003, d, 0xe9e6dc, { rot: ang + extra, ao: false });
-  };
-  piece(0, 0, 1.2, 0.22, 0);
-  piece(0.6, 0.18, 0.6, 0.18, -0.785);
-  piece(0.6, -0.18, 0.6, 0.18, 0.785);
-}
+// Floor arrows are painted with a faint glow so they show in torchlight.
+// They are separate meshes so they can all swing round to point at whatever
+// the store wants you to find next.
+const arrowGeo = (() => {
+  const parts = [[0, 0, 1.2, 0.22, 0], [0.6, -0.18, 0.6, 0.18, -0.785], [0.6, 0.18, 0.6, 0.18, 0.785]].map(([u, w, l, d, rot]) => {
+    const g = new THREE.BoxGeometry(l, 0.004, d).toNonIndexed();
+    g.rotateY(rot); g.translate(u - 0.15, 0.003, w);
+    return g;
+  });
+  return mergeGeometries(parts);
+})();
+const arrowMat = new THREE.MeshLambertMaterial({ color: 0xd8b23a, emissive: 0xffd65a, emissiveIntensity: 0 });
+arrowGeo.scale(1.35, 1, 1.35);
 
 // ---------------------------------------------------------------- one cell
-function buildCell(cx, cz, exit) {
+function buildCell(cx, cz, exit, part) {
   const r = rng(hash(cx, cz));
   const b = new Builder();
   const X = cx * CELL, Z = cz * CELL;
@@ -100,14 +102,9 @@ function buildCell(cx, cz, exit) {
     b.box('sign', along ? X : X - CELL / 2, 3.5, along ? Z - CELL / 2 : Z, along ? 1.0 : 0.06, 0.38, along ? 0.06 : 1.0, 0);
   }
 
-  // floor arrows in the walkway; once the way out exists they all point to it
+  // floor arrow in the walkway
   const arrowRoll = r(), dirRoll = r(), axRoll = r(), azRoll = r();
-  if (arrowRoll < 0.55 || exit) {
-    const ax = X + (axRoll - 0.5) * 8, az = Z - CELL / 2 + (azRoll - 0.5) * 1.2;
-    let ang = dirRoll < 0.5 ? 0 : Math.PI;
-    if (exit) ang = Math.atan2(-(exit.cz * CELL - az), exit.cx * CELL - ax);
-    arrow(b, ax, az, ang);
-  }
+  const arrowAt = { x: X + (axRoll - 0.5) * 6, z: Z - CELL / 2 + (azRoll - 0.5) * 1.0, ang: dirRoll < 0.5 ? 0 : Math.PI, show: arrowRoll < 0.7 };
 
   // a trolley someone abandoned
   if (r() < 0.14) {
@@ -134,6 +131,7 @@ function buildCell(cx, cz, exit) {
   else dept = textiles(b, r, X, Z);
 
   const lightRoll = rng(hash(cx, cz, 7))();
+  if (isExit) lit = 'steady';
   if (!lit) lit = lightRoll < 0.12 ? 'flicker' : lightRoll < 0.18 ? 'steady' : null;
 
   if (dept && (isExit || r() < 0.65)) {
@@ -151,7 +149,11 @@ function buildCell(cx, cz, exit) {
     if (spots.length && r() < 0.3) items.push({ kind: 'throwable', at: take(), info: pick(r, THROWABLES) });
   }
   if (isStart) items.push({ kind: 'throwable', at: [CELL / 2 - 2.4, 0.0, 0.8], info: THROWABLES[0] });
-  return { b, items, panels, lit, floor, mannequins: isStart ? [] : b.mannequins };
+  // a part of the way out, flat-packed, waiting in the walkway
+  if (part && part.cx === cx && part.cz === cz) {
+    items.push({ kind: 'part', at: [X + 1.6, 0, Z - CELL / 2 + 0.2], info: { n: part.n, name: 'part ' + part.n }, key: 'part' + part.n });
+  }
+  return { b, items, panels, lit, floor, mannequins: isStart ? [] : b.mannequins, arrowAt };
 }
 
 // ---------------------------------------------------------------- shared meshes
@@ -182,8 +184,53 @@ export const ITEM_GEO = {
   battery: new THREE.CylinderGeometry(0.035, 0.035, 0.13, 10),
   note: new THREE.BoxGeometry(0.21, 0.006, 0.28),
   throwable: new THREE.CylinderGeometry(0.055, 0.045, 0.11, 14),
+  part: new THREE.BoxGeometry(1.0, 0.16, 0.6),
 };
-const ITEM_LIFT = { food: 0.1, battery: 0.065, note: 0.004, throwable: 0.055 };
+const ITEM_LIFT = { food: 0.1, battery: 0.065, note: 0.004, throwable: 0.055, part: 0.12 };
+
+// A soft cone of light under a working panel, for the dark hours: brightest
+// at the top, fading towards the floor and at the edges.
+const shaftGeo = new THREE.CylinderGeometry(0.55, 1.9, CEIL - 0.08, 20, 1, true);
+shaftGeo.translate(0, (CEIL - 0.08) / 2, 0);
+function shaftMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { level: { value: 0 }, tint: { value: new THREE.Color(0xdfe8ff) } },
+    vertexShader: `varying float vH; varying vec3 vN; varying vec3 vV;
+      void main() { vH = position.y / ${(CEIL - 0.08).toFixed(2)};
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float level; uniform vec3 tint; varying float vH; varying vec3 vN; varying vec3 vV;
+      void main() { float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+        float a = level * edge * smoothstep(0.0, 1.0, vH) * 0.32;
+        gl_FragColor = vec4(tint * a, 1.0); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+}
+
+// The flat-pack box: cardboard, a printed number, and the store's tape.
+const partMats = new Map();
+function partMaterials(n) {
+  if (partMats.has(n)) return partMats.get(n);
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = '#b48a55'; g.fillRect(0, 0, 256, 160);
+  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(60,40,20,${Math.random() * 0.08})`; g.fillRect(Math.random() * 256, Math.random() * 160, 2 + Math.random() * 6, 1); }
+  g.fillStyle = '#d8b23a'; g.fillRect(0, 66, 256, 28);
+  g.fillStyle = '#1d1d1f'; g.font = 'bold 54px Helvetica, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(`${n} / 5`, 128, 36);
+  g.font = 'bold 18px Helvetica, Arial, sans-serif';
+  g.fillText('EXIT · ORDER 1147', 128, 81);
+  g.fillText('ASSEMBLY REQUIRED', 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const top = new THREE.MeshLambertMaterial({ map: t, emissive: 0xffe2a0, emissiveIntensity: 0.12, emissiveMap: t });
+  const side = new THREE.MeshLambertMaterial({ color: 0xb48a55, emissive: 0x6b4a20, emissiveIntensity: 0.25 });
+  const mats = [side, side, top, side, side, side];
+  partMats.set(n, mats);
+  return mats;
+}
 
 // ---------------------------------------------------------------- world
 export class World {
@@ -196,6 +243,10 @@ export class World {
     this.signMat.color.setScalar(2.2);
     this.lampMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.exit = null;
+    this.part = null;          // {cx, cz, n}: the part of the exit waiting to be found
+    this.target = null;        // {x, z}: where the floor arrows point
+    this.arrowGlow = 0;
+    this.shafts = true;
     this.nav = new Nav(this, CELL);
     this.onUnload = null;
     this.radius = 3; // cells loaded around the player
@@ -208,8 +259,34 @@ export class World {
     for (const k of [...this.chunks.keys()]) this.unload(k);
   }
 
+  setPart(part) {
+    const old = this.part;
+    this.part = part;
+    for (const p of [old, part]) {
+      if (!p) continue;
+      const k = this.key(p.cx, p.cz);
+      if (this.chunks.has(k)) { this.unload(k); this.load(p.cx, p.cz); }
+    }
+  }
+
+  // Point every arrow at the target, or let them wander if there is none.
+  updateArrows(dt, night) {
+    this.arrowGlow = night * 0.35;
+    arrowMat.emissiveIntensity = this.arrowGlow;
+    for (const c of this.chunks.values()) {
+      const a = c.arrow;
+      if (!a) continue;
+      a.visible = c.arrowAt.show || !!this.target;
+      let ang = c.arrowAt.ang;
+      if (this.target) ang = Math.atan2(-(this.target.z - a.position.z), this.target.x - a.position.x);
+      let d = ang - a.rotation.y;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      a.rotation.y += d * Math.min(1, dt * 2.5);
+    }
+  }
+
   load(cx, cz) {
-    const { b, items, panels, lit, floor, mannequins } = buildCell(cx, cz, this.exit);
+    const { b, items, panels, lit, floor, mannequins, arrowAt } = buildCell(cx, cz, this.exit, this.part);
     const group = new THREE.Group();
     const panelMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     const add = (list, mat, shadows) => {
@@ -238,16 +315,33 @@ export class World {
       }
     }
     const k = this.key(cx, cz);
+    const arrow = new THREE.Mesh(arrowGeo, arrowMat);
+    arrow.position.set(arrowAt.x, 0, arrowAt.z);
+    arrow.rotation.y = this.target ? Math.atan2(-(this.target.z - arrowAt.z), this.target.x - arrowAt.x) : arrowAt.ang;
+    arrow.receiveShadow = true;
+    group.add(arrow);
+    let shaftMat = null;
+    if (lit === 'steady' || lit === 'flicker') {
+      shaftMat = shaftMaterial();
+      for (const p of panels) {
+        const m = new THREE.Mesh(shaftGeo, shaftMat);
+        m.position.set(p.x, 0, p.z);
+        m.scale.set(1, 1, 0.55);
+        m.renderOrder = 2;
+        m.userData.noAO = true;
+        group.add(m);
+      }
+    }
     const chunk = {
-      key: k, cx, cz, group, panelMat, colliders: b.colliders, hides: b.hides, panels, lit, floor,
-      mannequins, phase: Math.random() * 100, level: 1, items: [],
+      key: k, cx, cz, group, panelMat, shaftMat, colliders: b.colliders, hides: b.hides, panels, lit, floor,
+      mannequins, phase: Math.random() * 100, level: 1, items: [], arrow, arrowAt,
       grid: buildGrid(CELL, cx, cz, b.colliders),
     };
     items.forEach((it, i) => {
-      const key = k + ':' + i;
+      const key = it.key || k + ':' + i;
       if (this.eaten.has(key)) return;
-      const color = it.info ? it.info.color : it.kind === 'battery' ? 0xd8b23a : 0xf4f0e2;
-      const m = new THREE.Mesh(ITEM_GEO[it.kind], new THREE.MeshLambertMaterial({
+      const color = it.info?.color ?? (it.kind === 'battery' ? 0xd8b23a : 0xf4f0e2);
+      const m = new THREE.Mesh(ITEM_GEO[it.kind], it.kind === 'part' ? partMaterials(it.info.n) : new THREE.MeshLambertMaterial({
         color, emissive: color, emissiveIntensity: it.kind === 'note' ? 0.25 : 0.35,
       }));
       m.position.set(it.at[0], it.at[1] + ITEM_LIFT[it.kind], it.at[2]);
@@ -263,10 +357,11 @@ export class World {
   unload(k) {
     const c = this.chunks.get(k);
     c.group.traverse((o) => {
-      if (o.isMesh && o.geometry.type === 'BufferGeometry') o.geometry.dispose(); // merged; shared ones stay
+      if (o.isMesh && o.geometry.type === 'BufferGeometry' && o.geometry !== arrowGeo && o.geometry !== shaftGeo) o.geometry.dispose(); // merged; shared ones stay
     });
-    for (const it of c.items) it.mesh.material.dispose();
+    for (const it of c.items) if (it.kind !== 'part') it.mesh.material.dispose();
     c.panelMat.dispose();
+    c.shaftMat?.dispose();
     this.scene.remove(c.group);
     this.chunks.delete(k);
     if (this.onUnload) this.onUnload(c);
@@ -297,6 +392,7 @@ export class World {
       } else if (c.lit === 'steady' && night > 0.5) v = Math.max(v, 0.6);
       c.level = v;
       c.panelMat.color.setScalar(v * 3);
+      if (c.shaftMat) c.shaftMat.uniforms.level.value = this.shafts ? Math.max(0, night - 0.3) * v * 1.4 : 0;
     }
     this.lampMat.color.setScalar(0.8 + night * 1.6);
   }
@@ -394,7 +490,7 @@ export class World {
     this.eaten.add(item.key);
     const c = item.chunk;
     c.group.remove(item.mesh);
-    item.mesh.material.dispose();
+    if (item.kind !== 'part') item.mesh.material.dispose();
     c.items = c.items.filter((i) => i !== item);
   }
 

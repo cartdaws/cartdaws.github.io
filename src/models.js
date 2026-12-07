@@ -179,6 +179,42 @@ export function makeMannequin(rand = Math.random) {
   return r;
 }
 
+// ---------------------------------------------------------------- regular
+// Someone who came in shopping a long time ago and stopped. Ordinary clothes
+// gone grey with dust, a paper bag still in one hand, head bowed.
+export function makeRegular(rand = Math.random) {
+  const M = MATERIALS;
+  const coat = phong([0x4a4f45, 0x5b4a3c, 0x3d4652, 0x6a5f55, 0x55394a][Math.floor(rand() * 5)], { emissive: 0x050505 });
+  const jeans = phong(0x2f3a4c);
+  const skin = phong(0xb7b0a4, { emissive: 0x0c0b0a, shininess: 6 });
+  const r = buildRig({
+    thigh: 0.47, shin: 0.48, hipW: 0.1, legR: 0.072, footL: 0.25,
+    torsoH: 0.62, shoulderW: 0.23, armR: 0.045, upper: 0.33, fore: 0.32, finger: 0.09,
+    sleeve: 0.62, sleeveMat: coat,
+    neck: 0.12, neckR: 0.05, headR: 0.125, headScale: [0.95, 1.12, 1.05],
+    pants: jeans, shoes: M.shoes, skinMat: skin, foreMat: coat,
+    torso(spine) {
+      const t = mesh(cyl(0.23, 0.21, 0.74, 16), coat, spine, 0, 0.3, 0);
+      t.scale.z = 0.66;
+      mesh(box(0.012, 0.66, 0.01), M.shoes, spine, 0, 0.3, 0.155);
+    },
+    decorate(r) {
+      for (const side of [-1, 1]) {
+        const eye = mesh(sphere(0.022), M.smile, r.head, side * 0.045, 0.11, 0.115);
+        eye.scale.z = 0.4; eye.castShadow = false;
+      }
+      // hair
+      const hair = mesh(sphere(0.13), phong([0x2a2420, 0x6b6157, 0xbab2a6][Math.floor(rand() * 3)]), r.head, 0, 0.15, -0.02);
+      hair.scale.set(1.0, 0.9, 1.05);
+      // a paper bag
+      const bag = mesh(box(0.26, 0.3, 0.14), phong(0x9c7a52), r.arms[1].wrist, 0, -0.24, 0);
+      bag.rotation.y = 0.2;
+    },
+  });
+  r.root.scale.setScalar(0.94 + rand() * 0.12);
+  return r;
+}
+
 // ---------------------------------------------------------------- animation
 // A procedural walk. phase advances with distance; amt 0..1 is how much of a
 // stride to take; style tweaks the gait.

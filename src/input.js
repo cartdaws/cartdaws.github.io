@@ -140,9 +140,14 @@ export class Input {
         this.device = 'touch';
         if (action === 'run') this.touchRun = true;
         else this.emit(action);
+        if (action === 'use') this.touchUse = true;
         b.classList.add('down');
       });
-      const up = () => { if (action === 'run') this.touchRun = false; b.classList.remove('down'); };
+      const up = () => {
+        if (action === 'run') this.touchRun = false;
+        if (action === 'use') this.touchUse = false;
+        b.classList.remove('down');
+      };
       b.addEventListener('pointerup', up);
       b.addEventListener('pointercancel', up);
       b.addEventListener('pointerleave', up);
@@ -187,7 +192,8 @@ export class Input {
     if (len > 1) { x /= len; y /= len; }
     const sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.touchRun || this.pad.run ||
       Math.hypot(this.stick.x, this.stick.y) > 0.97;
-    const out = { x, y, sprint, lookX: this.lookX, lookY: this.lookY, events: this.events };
+    const use = k.has('KeyE') || !!this.touchUse || !!this.pad.prev[0];
+    const out = { x, y, sprint, use, lookX: this.lookX, lookY: this.lookY, events: this.events };
     this.lookX = 0; this.lookY = 0; this.events = [];
     return out;
   }

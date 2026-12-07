@@ -331,6 +331,33 @@ export class Sound {
 
   pickup() { if (this.ctx) { this.tone(880, 0, 0.12, 0.05); this.tone(1320, 0.06, 0.15, 0.04); } }
   eat() { if (this.ctx) for (let i = 0; i < 3; i++) setTimeout(() => this.burst(this.master, this.ctx.currentTime, { freq: 1600, q: 2, dur: 0.07, vol: 0.12 }), i * 150); }
+  // A regular, screaming. Loud, wet, everywhere.
+  scream3d(x, z) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, d = this.at(x, 1.6, z, false, 0.95);
+    for (const f of [540, 790, 1170, 1610]) {
+      this.ping(d, t, f * 0.8, 0.25, 0.09, 'sawtooth', 1.25);
+      this.ping(d, t + 0.2, f, 1.6, 0.12, 'sawtooth', 0.62);
+    }
+    this.burst(d, t + 0.15, { freq: 2600, q: 0.7, dur: 1.5, vol: 0.55, attack: 0.03 });
+    this.burst(this.master, t, { type: 'lowpass', freq: 120, q: 0.5, dur: 0.6, vol: 0.4, attack: 0.01 });
+  }
+  // A hammer on chipboard, and the screw going in.
+  hammer() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, d = this.master;
+    this.burst(d, t, { freq: 320, q: 1.4, dur: 0.09, vol: 0.9, attack: 0.001 });
+    this.burst(d, t, { type: 'highpass', freq: 2200, q: 0.7, dur: 0.04, vol: 0.35, attack: 0.001 });
+    this.ping(d, t, 95, 0.18, 0.25, 'sine', -0.4);
+  }
+  // A part box: cardboard scrape and a thud.
+  box() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.burst(this.master, t, { freq: 900, q: 0.5, dur: 0.3, vol: 0.18, attack: 0.05 });
+    this.ping(this.master, t + 0.25, 80, 0.25, 0.3, 'sine', -0.3);
+    this.tone(660, 0.3, 0.2, 0.05); this.tone(990, 0.42, 0.3, 0.05);
+  }
   door() { if (this.ctx) { this.footstep(this.master, 'wood', 0.5, 0.6); this.tone(140, 0, 0.25, 0.08, 'triangle'); } }
   flashClick() { if (this.ctx) this.burst(this.master, this.ctx.currentTime, { type: 'highpass', freq: 3000, dur: 0.02, vol: 0.2, attack: 0.001 }); }
   throwWhoosh() { if (this.ctx) this.burst(this.master, this.ctx.currentTime, { freq: 600, q: 0.6, dur: 0.25, vol: 0.12, attack: 0.08 }); }

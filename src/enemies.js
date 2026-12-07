@@ -6,8 +6,11 @@
 //  manager:   from the second night. Blind, very fast, hunts only by sound.
 //  mannequin: display figures. At night some of them move, but only while
 //             nobody can see them. Keep a light on them.
+//  regular:   customers who never left. They stand in the walkways at night
+//             and never move. Keep your light on one too long and it screams,
+//             and everything in the store comes to see.
 import * as THREE from 'three';
-import { makeClerk, makeManager, makeMannequin, animate, randomPose } from './models.js';
+import { makeClerk, makeManager, makeMannequin, makeRegular, animate, randomPose } from './models.js';
 
 const CLERK_LINES = ['Can I help you find something?', 'We close soon.', 'Have you found everything you need?', 'Are you lost?'];
 const NIGHT_LINES = ['The store is closed.', 'Let me help you.', 'Please follow me.', 'I see you.', 'There you are.'];
@@ -168,8 +171,10 @@ export class Staff extends Walker {
       moved = this.goTo(ex, ez, ctx.chaseSpeed * 0.8, ctx, true);
       anim = { ...anim, reach: 0.6, stretch: 0.5, lean: 0.15, run: 0.5 };
       if (Math.hypot(ex - this.pos.x, ez - this.pos.z) < 0.8) {
-        if (player.hidden === h) ctx.onFound(this);
+        if (player.hidden === h) ctx.onFound(this, this.searching);
+        else if (this.searching) { ctx.sound.creak3d(h.x, h.z, false); this.listenUntil = time + 2.5; }
         this.knowsHide = null;
+        this.searching = false;
       }
     } else {
       this.perceiving = this.senses(ctx, dist);
@@ -184,6 +189,15 @@ export class Staff extends Walker {
         if (!this.perceiving && Math.hypot(this.lastKnown.x - this.pos.x, this.lastKnown.z - this.pos.z) < 0.7) {
           this.lastSeen = -99;
           this.listenUntil = time + 3;
+          // lost you: sometimes it checks the nearest hiding place
+          if (!manager && Math.random() < 0.4) {
+            let near = null, nd = 5;
+            for (const h of ctx.world.hides(this.pos.x, this.pos.z)) {
+              const d = Math.hypot(h.x - this.pos.x, h.z - this.pos.z);
+              if (d < nd) { nd = d; near = h; }
+            }
+            if (near) { this.knowsHide = near; this.searching = true; }
+          }
         }
         anim = manager
           ? { ...anim, reach: 1, stretch: 0.3, lean: 0.2, run: 0.6 }
@@ -266,5 +280,52 @@ export class Mannequin extends Walker {
       ctx.sound.creak3d(this.pos.x, this.pos.z, this.occluded(ctx));
     }
     if (dist < 0.8) ctx.onCatch(this);
+  }
+}
+
+export class Regular extends Walker {
+  constructor(scene, x, z, rand = Math.random) {
+    super(scene, makeRegular(rand), x, z);
+    this.kind = 'regular';
+    this.stare = 0;
+    this.screamT = -1;
+    this.gone = false;
+    this.headTurn = 0;
+    animate(this.rig, { amt: 0, dt: 1, headTilt: 0.55 });
+    for (const a of this.rig.arms) { a.shoulder.rotation.x = 0.05; a.elbow.rotation.x = -0.1; }
+    this.rig.root.position.copy(this.pos);
+    this.rig.root.rotation.y = this.yaw;
+  }
+
+  // ctx.inBeam(pos): is the flashlight on this point right now?
+  update(ctx) {
+    const { dt, player } = ctx;
+    const dx = player.pos.x - this.pos.x, dz = player.pos.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (this.screamT >= 0) {
+      this.screamT += dt;
+      // shaking, mouth open, then it is not there any more
+      this.rig.root.position.set(this.pos.x + (Math.random() - 0.5) * 0.03, 0, this.pos.z + (Math.random() - 0.5) * 0.03);
+      this.rig.head.rotation.x = -0.5;
+      this.rig.neck.scale.y = 1 + Math.min(1, this.screamT) * 1.6;
+      if (this.screamT > 2.4) this.gone = true;
+      return { dist, screaming: true };
+    }
+    const lit = ctx.inBeam(this.pos, 1.5) && dist < 16;
+    this.stare = lit ? this.stare + dt : Math.max(0, this.stare - dt * 0.35);
+    // it notices: the head comes up and round to face you
+    const want = Math.atan2(dx, dz);
+    const rel = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw));
+    const k = Math.min(1, this.stare / 1.3);
+    this.headTurn += (Math.max(-1.3, Math.min(1.3, rel)) * k - this.headTurn) * Math.min(1, dt * 3);
+    this.rig.neck.rotation.y = this.headTurn;
+    this.rig.neck.rotation.x = 0.55 * (1 - k);
+    if (this.stare > 1.5) {
+      this.screamT = 0;
+      ctx.sound.scream3d(this.pos.x, this.pos.z);
+      ctx.noise(this.pos.x, this.pos.z, 38);
+      return { dist, screamed: true };
+    }
+    return { dist };
   }
 }
