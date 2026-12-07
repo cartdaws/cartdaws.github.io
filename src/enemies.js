@@ -9,17 +9,28 @@ const mouthMat = new THREE.MeshBasicMaterial({ color: 0x5a0008 });
 
 function makeHush(scale = 1, felt = M.felt) {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10), felt); body.position.y = 0.42; g.add(body);
-  for (let i = 0; i < 9; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), felt); const a = i * 2.4, b = (i / 9) * 2.6 - 1.3; f.position.set(Math.cos(a) * 0.3 * Math.cos(b), 0.42 + Math.sin(b) * 0.3, Math.sin(a) * 0.3 * Math.cos(b)); g.add(f); }
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 14), felt); body.position.y = 0.42; body.scale.set(1, 0.95, 0.92); g.add(body);
+  // fluff
+  for (let i = 0; i < 14; i++) { const f = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), felt); const a = i * 2.4, b = (i / 14) * 2.4 - 1.0; f.position.set(Math.cos(a) * 0.31 * Math.cos(b), 0.42 + Math.sin(b) * 0.3, Math.sin(a) * 0.29 * Math.cos(b) - 0.04); f.rotation.set(a, b, 0); g.add(f); }
+  // a seam round the middle, and a patch sewn on
+  const seam = new THREE.Mesh(new THREE.TorusGeometry(0.335, 0.008, 4, 28), M.thread); seam.position.y = 0.42; seam.rotation.set(Math.PI / 2 + 0.25, 0.3, 0); seam.scale.set(1, 0.92, 1); g.add(seam);
+  const patch = new THREE.Mesh(new THREE.CircleGeometry(0.08, 6), toon(0x5a4a60)); patch.position.set(0.22, 0.55, 0.2); patch.lookAt(0.66, 0.68, 0.6); g.add(patch);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, st = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.006), M.thread); st.position.set(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0.004); st.rotation.z = a + Math.PI / 2; patch.add(st); }
+  // ears
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 6), felt); e.position.set(s * 0.17, 0.74, -0.02); e.rotation.z = -s * 0.45; g.add(e); }
   for (const s of [-1, 1]) {
-    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 12), M.button); e.rotation.x = Math.PI / 2; e.position.set(s * 0.12, 0.52, 0.31); g.add(e);
-    for (const [hx, hy] of [[-0.02, -0.02], [0.02, -0.02], [-0.02, 0.02], [0.02, 0.02]]) { const h = new THREE.Mesh(new THREE.CircleGeometry(0.01, 5), M.eye); h.position.set(s * 0.12 + hx, 0.52 + hy, 0.327); g.add(h); }
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.12, 3, 6), felt); leg.position.set(s * 0.13, 0.1, 0); g.add(leg); g.userData['leg' + s] = leg;
+    // button eyes, sewn on with a cross of thread
+    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 16), M.button); e.rotation.x = Math.PI / 2; e.position.set(s * 0.12, 0.52, 0.3); g.add(e);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.008, 4, 16), toon(0xd8d0c4)); rim.position.set(s * 0.12, 0.52, 0.316); g.add(rim);
+    for (const r of [0.785, -0.785]) { const th = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.012, 0.01), M.eye); th.position.set(s * 0.12, 0.52, 0.322); th.rotation.z = r; g.add(th); }
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.12, 4, 8), felt); leg.position.set(s * 0.13, 0.1, 0); g.add(leg); g.userData['leg' + s] = leg;
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.14, 4, 8), felt); arm.position.set(s * 0.34, 0.36, 0.04); arm.rotation.z = s * 0.5; g.add(arm); g.userData['arm' + s] = arm;
   }
   // a stitched smile that opens
-  const mouth = new THREE.Group(); mouth.position.set(0, 0.36, 0.3); g.add(mouth);
-  const gap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), mouthMat); gap.scale.set(1.2, 0.08, 0.3); mouth.add(gap);
+  const mouth = new THREE.Group(); mouth.position.set(0, 0.36, 0.29); g.add(mouth);
+  const gap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), mouthMat); gap.scale.set(1.2, 0.08, 0.3); mouth.add(gap);
   for (let i = 0; i < 8; i++) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.05, 4), teethMat); t.position.set(-0.11 + i * 0.032, 0.01, 0.03); t.rotation.z = Math.PI; mouth.add(t); }
+  for (let i = 0; i < 5; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.04, 0.006), M.thread); st.position.set(-0.1 + i * 0.05, 0, 0.04); mouth.add(st); g.userData['st' + i] = st; }
   g.userData.mouth = mouth; g.userData.gap = gap;
   g.scale.setScalar(scale);
   return g;
@@ -129,6 +140,8 @@ export class Hush {
         // the smile opens as they get close
         const wide = Math.max(0, 1 - d / 3);
         e.g.userData.gap.scale.y = 0.08 + wide * 0.9; e.g.userData.mouth.position.y = 0.36 - wide * 0.04;
+        for (let i = 0; i < 5; i++) e.g.userData['st' + i].visible = wide < 0.15;
+        e.g.userData['arm-1'].rotation.x = -Math.sin(e.ph) * 0.5 - wide; e.g.userData.arm1.rotation.x = Math.sin(e.ph) * 0.5 - wide;
       }
       // contact
       const reach = 0.65 * e.big;
@@ -225,6 +238,13 @@ export class Hush {
     }
     const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), mouthMat); mouth.position.set(0, 3.05, 0.62); mouth.scale.set(1.4, 0.3, 0.4); g.add(mouth);
     g.userData.mouthBig = mouth;
+    // an apron, a bun, the bridge of her glasses, rosy cheeks, and seams that don't quite hold
+    const apron = new THREE.Mesh(new THREE.SphereGeometry(1.42, 20, 12, Math.PI / 2 - 0.7, 1.4, Math.PI * 0.45, Math.PI * 0.4), toon(0xf6ead6, { side: THREE.DoubleSide })); apron.position.y = 1.6; apron.scale.y = 1.15; g.add(apron);
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), toon(0xe8e8f0)); bun.position.set(0, 4.1, -0.35); g.add(bun);
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.14, 6), M.brass); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 3.42, 0.75); g.add(bridge);
+    for (const s of [-1, 1]) { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), toon(0xf0a0a8)); ch.position.set(s * 0.42, 3.15, 0.56); ch.scale.z = 0.4; g.add(ch); }
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(1.41, 0.02, 4, 40), M.thread); seam.position.y = 1.9; seam.rotation.x = Math.PI / 2 + 0.2; g.add(seam);
+    for (let k = 0; k < 7; k++) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.12, 4), teethMat); t.position.set(-0.18 + k * 0.06, 3.1, 0.7); t.rotation.z = Math.PI; g.add(t); }
     g.position.set(x, 0, z); this.w.floorGroup.add(g);
     const hp = enemyHp(30) * 30;
     this.boss = { g, x, z, hp, max: hp, big: 3, boss: true, ph: 0, atk: 0, flee: 0, burnT: 0, speed: 1.1, dmg: 40, slam: 4, adds: 8, t: 0 };

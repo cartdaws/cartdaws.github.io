@@ -62,6 +62,9 @@ input.ignore += ', #board, #settingsbtn, #log';
 let world = null;
 try { world = new World($('view'), prefs.quality); } catch (e) { console.error(e); }
 const hush = world ? new Hush(world, audio) : null;
+// a test view: add ?dev to the address for full light and a lantern that never runs dry
+const DEV = { infinite: /[?&]dev\b/.test(location.search) };
+if (world) world.bright = DEV.infinite;
 addEventListener('resize', () => world?.resize());
 const isNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
 let night = isNight();
@@ -104,6 +107,7 @@ function startTrip(floor) {
   trip.oil = trip.oilMax;
   body.classList.add('trip');
   audio.setMode('floor');
+  world.setGear({ axe: s.act >= 2 && E.stat(s, 'hatchet') > 0 });
   enterFloor(floor);
 }
 function enterFloor(floor) {
@@ -301,7 +305,7 @@ function attack() {
   const n = hush.swing(30 * E.stat(s, 'dmg'));
   audio.swing(); if (n) audio.squelch();
   world.camera.rotation.z = 0.06;
-  world.hand.rotation.z = -0.8; setTimeout(() => (world.hand.rotation.z = 0), 160);
+  world.swingAnim();
   return true;
 }
 function fire() {
@@ -472,7 +476,7 @@ function tripFrame(dt, k) {
   if (t.comboT <= 0) t.combo = 0;
   // the lantern
   const boss = t.floor >= LAST_FLOOR;
-  t.oil = Math.max(0, t.oil - dt);
+  t.oil = DEV.infinite ? t.oilMax : Math.max(0, t.oil - dt);
   const frac = t.oil / t.oilMax;
   const light = t.oil > 0 ? world.setLantern(E.stat(s, 'radius'), frac, frac < 0.15 ? 0.4 : 0) : world.setLantern(E.stat(s, 'radius'), 0);
   if (t.oil <= 0) {
@@ -570,6 +574,7 @@ addEventListener('pointerdown', () => audio.init(), { once: true });
 
 // for testing
 window.__game = {
+  dev(bright = true, infinite = true) { DEV.infinite = infinite; if (world) world.bright = bright; },
   get s() { return s; }, E, get world() { return world; }, hush, audio, get trip() { return trip; },
   give(g = 1e6, a = 0, d = 0) { E.gain(s, g); s.amber += a; s.dreams += d; },
   startTrip, enterFloor, endTrip, use, openBoard, closeBoard, crash1, crash2, save, toWorld,
