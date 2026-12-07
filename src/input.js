@@ -26,6 +26,11 @@ export class Input {
     this.lookTouch = { id: null, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: 0 };
     this.touchRun = false;
     this.pad = { prev: [], move: { x: 0, y: 0 }, run: false };
+    // extra ways in: on-screen buttons pressed with a cursor, and settings for consoles
+    this.ext = { x: 0, y: 0, turn: 0, run: false, use: false };
+    this.turnKeys = false; // arrow keys turn rather than step sideways (when there's no mouse to look with)
+    this.padMap = { use: [0, 7], plan: [3, 9], files: [2, 8], run: [6, 10] };
+    this.padLabels = { use: 'A', plan: 'Y' };
     this.touchLayer = touchLayer;
     this.bindKeyboard();
     this.bindMouse();
@@ -72,7 +77,10 @@ export class Input {
     addEventListener('mouseup', (e) => { if (e.button === 0) { this.dragging = false; this.held = false; } });
     addEventListener('mousemove', (e) => {
       if (!this.enabled) return;
-      if (this.locked || this.dragging) { this.lookX += e.movementX * 0.0022; this.lookY += e.movementY * 0.0022; }
+      // (some browsers give no movementX: work it out from where the pointer was)
+      const mx = typeof e.movementX === 'number' ? e.movementX : e.clientX - (this.lastMX ?? e.clientX), my = typeof e.movementY === 'number' ? e.movementY : e.clientY - (this.lastMY ?? e.clientY);
+      this.lastMX = e.clientX; this.lastMY = e.clientY;
+      if (this.locked || this.dragging) { this.lookX += mx * 0.0022; this.lookY += my * 0.0022; }
     });
   }
 
@@ -176,12 +184,17 @@ export class Input {
     // ease the look so small tilts give fine aim
     this.lookX += Math.sign(lx) * lx * lx * 2.8 * dt;
     this.lookY += Math.sign(ly) * ly * ly * 2.0 * dt;
-    this.pad.run = pressed(6) || pressed(10);
-    const edges = { 0: 'use', 3: 'plan', 9: 'plan', 8: 'files', 2: 'files' };
-    for (const [i, ev] of Object.entries(edges)) {
-      const now = pressed(+i);
-      if (now && !this.pad.prev[i]) this.emit(ev);
-      this.pad.prev[i] = now;
+    const M = this.padMap, any = (list) => list.some((i) => pressed(i));
+    this.pad.run = any(M.run);
+    // the d-pad walks and turns too
+    if (pressed(12)) this.pad.move.y = 1; if (pressed(13)) this.pad.move.y = -1;
+    if (pressed(14)) this.lookX -= 1.8 * dt; if (pressed(15)) this.lookX += 1.8 * dt;
+    if (pressed(12) || pressed(13) || pressed(14) || pressed(15)) this.device = 'gamepad';
+    this.pad.useHeld = any(M.use);
+    for (const ev of ['use', 'plan', 'files']) {
+      const now = any(M[ev]);
+      if (now && !this.pad.prev[ev]) this.emit(ev);
+      this.pad.prev[ev] = now;
     }
   }
 
@@ -192,15 +205,17 @@ export class Input {
     let x = 0, y = 0;
     if (k.has('KeyW') || k.has('ArrowUp')) y += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) y -= 1;
-    if (k.has('KeyD') || k.has('ArrowRight')) x += 1;
-    if (k.has('KeyA') || k.has('ArrowLeft')) x -= 1;
-    x += this.stick.x + this.pad.move.x;
-    y += -this.stick.y + this.pad.move.y;
+    if (k.has('KeyD') || (!this.turnKeys && k.has('ArrowRight'))) x += 1;
+    if (k.has('KeyA') || (!this.turnKeys && k.has('ArrowLeft'))) x -= 1;
+    if (this.turnKeys) { if (k.has('ArrowRight')) this.lookX += 1.9 * dt; if (k.has('ArrowLeft')) this.lookX -= 1.9 * dt; }
+    x += this.stick.x + this.pad.move.x + this.ext.x;
+    y += -this.stick.y + this.pad.move.y + this.ext.y;
+    this.lookX += this.ext.turn * 1.9 * dt;
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; }
-    const sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.touchRun || this.pad.run ||
+    const sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.touchRun || this.pad.run || this.ext.run ||
       Math.hypot(this.stick.x, this.stick.y) > 0.97;
-    const use = k.has('KeyE') || !!this.touchUse || !!this.pad.prev[0];
+    const use = k.has('KeyE') || !!this.touchUse || !!this.pad.useHeld || this.ext.use;
     const out = { x, y, sprint, use, lookX: this.lookX, lookY: this.lookY, events: this.events };
     this.lookX = 0; this.lookY = 0; this.events = [];
     return out;
@@ -211,7 +226,7 @@ export class Input {
     const L = {
       keyboard: { use: 'E', plan: 'Tab' },
       touch: { use: 'Use', plan: 'Plan' },
-      gamepad: { use: 'A', plan: 'Y' },
+      gamepad: this.padLabels,
     };
     return L[this.device][action];
   }

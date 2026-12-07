@@ -6,10 +6,19 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:ps4": "node scripts/build-ps4.mjs"
   },
   "dependencies": {
     "three": "^0.187.0",
     "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/preset-env": "^8.1.5",
+    "acorn": "^8.19.0",
+    "babel-plugin-polyfill-corejs3": "^1.0.0",
+    "core-js": "^3.51.0",
+    "terser": "^5.51.4"
   }
 }

@@ -956,7 +956,7 @@ function ending() {
 // ---------------------------------------------------------------- settings
 $('settingsbtn').addEventListener('click', () => {
   $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality;
-  $('controls').textContent = input.device === 'touch' ? 'Drag to look, left thumb to walk (push to the edge to hurry), tap things or press Use to use them, Plan for the clinic plan.' : input.device === 'gamepad' ? 'Left stick to walk, right stick to look, A to use, Y for the clinic plan, left trigger to hurry.' : 'WASD to walk, mouse to look, Shift to hurry, E or click to use, Tab for the clinic plan.';
+  $('controls').textContent = CTL_TEXT[input.device] || CTL_TEXT.keyboard;
   openModal('settings');
 });
 $('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
@@ -1026,6 +1026,11 @@ function toggleCheats() { if (!$('cheats').hidden) { $('cheats').hidden = true; 
 $('cheatsbtn').addEventListener('click', toggleCheats);
 
 // ---------------------------------------------------------------- guidance
+const CTL_TEXT = {
+  touch: 'Drag to look, left thumb to walk (push to the edge to hurry), tap things or press Use to use them, Plan for the clinic plan.',
+  gamepad: 'Left stick to walk, right stick to look, A to use, Y for the clinic plan, left trigger to hurry.',
+  keyboard: 'WASD to walk, mouse to look, Shift to hurry, E or click to use, Tab for the clinic plan.',
+};
 const CTL = {
   keyboard: { look: 'Click to look around', walk: 'WASD to walk', use: 'press E', key: 'E', plan: 'press Tab' },
   touch: { look: 'Drag to look around', walk: 'left thumb to walk', use: 'tap it', key: 'tap', plan: 'tap Plan' },
@@ -1251,7 +1256,7 @@ function loop(now) {
   try { frame(dt); } catch (e) { console.error(e); }
 }
 async function boot() {
-  if (!world) { darkLines(['This game needs WebGL, which this browser has turned off.'], () => {}); return; }
+  if (!world) { darkLines([window.__noWorldMsg || 'This game needs WebGL, which this browser has turned off.'], () => {}); return; }
   // the signs and posters are painted with the game's font, so wait (briefly) for it
   try { await Promise.race([Promise.all(['bold 30px Fredoka', '600 22px Fredoka'].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]); } catch { /* draw with what we have */ }
   buildWorld();
@@ -1289,6 +1294,12 @@ window.__game = {
   tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
   get carryBody() { return carryBody; }, town, bubbleSay, openFiles, toggleCheats, cheatAct, cameBack, helper, useBed, showBought, floatText, coins, confetti, checkJobs,
   setHour(h) { hourOverride = h; },
+  // for other ways to play (a controller finding its way round the plan)
+  CTL, CTL_TEXT, modalOpen, buyNode, get busy() { return busy; },
+  panBy(dx, dy) { pan.x += dx; pan.y += dy; applyPan(); },
+  zoomBy(k) { const r = wrap.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, pan.z * k); },
+  panTo(el) { const r = wrap.getBoundingClientRect(), e = el.getBoundingClientRect(), mx = r.width * 0.18, my = r.height * 0.2; let dx = 0, dy = 0; if (e.left < r.left + mx) dx = r.left + mx - e.left; else if (e.right > r.right - mx) dx = r.right - mx - e.right; if (e.top < r.top + my) dy = r.top + my - e.top; else if (e.bottom > r.bottom - my) dy = r.bottom - my - e.bottom; if (dx || dy) { pan.x += dx; pan.y += dy; applyPan(); } },
+  tipFor(el) { if (!el) { tip.hidden = true; return; } const b = el.getBoundingClientRect(); showTip(el.dataset.id, { clientX: b.right, clientY: b.top }); },
   skipIntro() { darkTimers.forEach(clearTimeout); s.seen.intro = 1; busy = false; $('dark').classList.add('gone'); input.enabled = true; },
 };
 void basic;

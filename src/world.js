@@ -37,6 +37,8 @@ const star = canvasTex(64, 64, (c) => { const g = c.createRadialGradient(32, 32,
 export const shadowTex = canvasTex(64, 64, (c, w) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.42)'); g.addColorStop(0.6, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, w, w); });
 if (softDot) softDot.wrapS = softDot.wrapT = THREE.ClampToEdgeWrapping;
 if (shadowTex) shadowTex.wrapS = shadowTex.wrapT = THREE.ClampToEdgeWrapping;
+// hints for renderers that can't draw every texture as a picture: soft round blobs, and plain surface grain
+if (softDot) softDot.radial = true; if (shadowTex) shadowTex.radial = true; if (grain) grain.plain = true;
 export const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 
 export const M = {
@@ -733,7 +735,7 @@ export class World {
     // wildflowers in the grass
     this.flowerMat = toon(0xffffff, { vertexColors: true });
     if (P.bloom || P.name === 'autumn') {
-      const fp = new Parts(), n = P.bloom ? 900 : 260;
+      const fp = new Parts(), n = Math.round((P.bloom ? 900 : 260) * ((typeof window !== 'undefined' && window.__flowerScale) || 1));
       const cols = P.bloom ? [0xffffff, 0xfff2a0, 0xffd040, 0xff8ab0, 0xb8a0ff, 0xf6f0ff, 0xff6a6a, 0x8ac0ff] : [0xd8a050, 0xc87a40, 0xe8d090];
       const grass = (x, z) => !(z > 5.4 && z < 14.4) && !(Math.abs(x) < 2.8 && z > 12) && !(x > -9 && x < 9 && z > -17 && z < 1.8) && !(Math.abs(x) < 1.3 && z < 6.5) && this.free(x, z, 0.12);
       let made = 0;
