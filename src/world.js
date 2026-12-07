@@ -1338,7 +1338,7 @@ export class World {
     this.held.position.set(Math.sin(p.bob * 0.5) * 0.014, Math.abs(Math.cos(p.bob * 0.5)) * -0.014 + this.hp * 0.05, 0);
     this.held.rotation.set(this.hp * 0.25, Math.sin(p.bob * 0.5) * 0.02, Math.sin(p.bob * 0.5) * 0.015);
     if (this.bright) { this.hemi.intensity = Math.max(this.hemi.intensity, 1.0); this.scene.fog.near = 400; this.scene.fog.far = 500; }
-    if (this.noRender) return;
+    if (this.noRender || this.covered2d) return;
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     if (this.held.children.length) { this.renderer.clearDepth(); this.renderer.render(this.heldScene, this.heldCam); }

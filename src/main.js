@@ -1166,6 +1166,7 @@ function frame(dt) {
   world.agents = people; world.doorLocked = E.stat(s, 'locks') > 0;
   world.setHeld(s.carry, !!carryBody);
   const wasNear = doorNear; doorNear = Math.hypot(p.x, p.z) < 2.4; if (doorNear && !wasNear && s.act < 3) audio.chime();
+  world.covered2d = !$('board').hidden; // the plan covers the whole screen: no need to draw the town under it
   world.update(dt);
   audio.tick(night);
   audio.setHum(humNear < 8 ? 1 - humNear / 8 : 0);
