@@ -2,7 +2,9 @@
 import './style.css';
 import * as THREE from 'three';
 import * as E from './econ.js';
-import { NODES, NODE, ITEMS, CUR, TOWNS, pick } from './data.js';
+import { NODES, NODE, ITEMS, CUR, TOWNS, pick, GROW_TIME } from './data.js';
+import { Helper } from './helper.js';
+import * as J from './jobs.js';
 import * as S from './story.js';
 import { fmt, fmtTime, clock } from './num.js';
 import { Input, isTouchDevice } from './input.js';
@@ -59,6 +61,65 @@ let lastSay = '';
 const say = (t, who) => { if (t === lastSay) return; lastSay = t; log(S.fill(t, { name: who, town: TOWNS[Math.min(s.town, 3)] }), 'say', 8); };
 let hintT = 0;
 function hint(text, sec = 3) { const h = $('hint'); h.textContent = text; h.classList.add('show'); hintT = sec; }
+// ---------------------------------------------------------------- juice: numbers that float up, coins that fly to the counters, confetti
+const fxEl = $('fx');
+const _sv = new THREE.Vector3();
+function screenOf(x, y, z) {
+  if (!world) return null;
+  _sv.set(x, y, z).project(world.camera);
+  if (_sv.z > 1 || Math.abs(_sv.x) > 1.1 || Math.abs(_sv.y) > 1.1) return null;
+  const r = world.canvas.getBoundingClientRect();
+  return [r.left + (_sv.x + 1) / 2 * r.width, r.top + (1 - _sv.y) / 2 * r.height];
+}
+const at = (pos) => (Array.isArray(pos) ? pos : pos ? screenOf(pos.x, pos.y, pos.z) : null);
+function floatText(pos, text, cls = '', delay = 0) {
+  const p = at(pos); if (!p) return;
+  const el = document.createElement('div'); el.className = 'float ' + cls; el.textContent = text;
+  el.style.left = p[0] + 'px'; el.style.top = p[1] + 'px'; el.style.animationDelay = delay + 's';
+  fxEl.appendChild(el); el.addEventListener('animationend', () => el.remove());
+  const all = fxEl.querySelectorAll('.float'); if (all.length > 16) all[0].remove();
+}
+const CUR_EL = { sp: 'sp', sparkle: 'sp', joy: 'joy', soul: 'soul', fi: 'fi', findings: 'fi' };
+function bump(cur) { const el = $(CUR_EL[cur])?.parentElement; if (!el) return; el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+function popEl(el, cls = 'bump') { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+let coinsLive = 0;
+function coins(pos, cur, n = 6) {
+  const tEl = $(CUR_EL[cur]); if (!tEl || tEl.closest('[hidden]')) return;
+  const p = at(pos) || [innerWidth / 2, innerHeight / 2], tr = tEl.getBoundingClientRect();
+  const tx = tr.left + tr.width / 2, ty = tr.top + tr.height / 2;
+  n = Math.min(n, 18 - coinsLive); if (n <= 0) { bump(cur); return; }
+  for (let k = 0; k < n; k++) {
+    const c = document.createElement('div'); c.className = 'coin ' + (CUR_EL[cur] || 'sp'); fxEl.appendChild(c); coinsLive++;
+    const ox = p[0] + (Math.random() - 0.5) * 90, oy = p[1] - 20 - Math.random() * 60;
+    const a = c.animate([
+      { transform: `translate(${p[0]}px, ${p[1]}px) scale(0.3)`, opacity: 0 },
+      { transform: `translate(${ox}px, ${oy}px) scale(1)`, opacity: 1, offset: 0.32 },
+      { transform: `translate(${tx}px, ${ty}px) scale(0.5)`, opacity: 0.85 },
+    ], { duration: 650 + Math.random() * 250, delay: k * 45, easing: 'cubic-bezier(.35,.05,.55,1)', fill: 'backwards' });
+    a.onfinish = () => { c.remove(); coinsLive--; bump(cur); if (k % 2 === 0) audio.coin(k); };
+  }
+}
+function confetti(rect, n = 28) {
+  const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+  const cols = s.act >= 3 ? ['#8a1020', '#4a0a10', '#c8b8a8', '#2a1a14'] : ['#ffd860', '#e0607a', '#7ac4c0', '#b8a0ff', '#ffffff', '#ff9a6a'];
+  for (let k = 0; k < n; k++) {
+    const c = document.createElement('div'); c.className = 'confetti'; c.style.background = cols[k % cols.length]; fxEl.appendChild(c);
+    const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 120, dx = Math.cos(a) * v, dy = Math.sin(a) * v - 60, r = (Math.random() - 0.5) * 720;
+    c.animate([
+      { transform: `translate(${cx}px, ${cy}px) rotate(0deg) scale(1)`, opacity: 1 },
+      { transform: `translate(${cx + dx}px, ${cy + dy}px) rotate(${r * 0.6}deg) scale(1)`, opacity: 1, offset: 0.45 },
+      { transform: `translate(${cx + dx * 1.3}px, ${cy + dy + 140}px) rotate(${r}deg) scale(0.6)`, opacity: 0 },
+    ], { duration: 1200 + Math.random() * 700, easing: 'cubic-bezier(.2,.6,.4,1)' }).onfinish = () => c.remove();
+  }
+}
+// what a jar or a test gave you, floating up from where it came from, and flying to the counters
+function showGain(pos, got, big = 1) {
+  const list = [['sp', got.sp, 'sparkle', ''], ['joy', got.joy, 'joy', 'joy'], ['soul', got.soul, 'souls', 'soul']].filter((x) => x[1] >= 0.5);
+  list.forEach(([cur, v, name, cls], i) => {
+    floatText(pos, `+${fmt(v)} ${name}`, cls, i * 0.12);
+    coins(pos, cur, Math.round(Math.min(10, 3 + Math.log10(1 + v) * 1.6) * big));
+  });
+}
 function flash(color = '#fff', op = 1, ms = 600) { const f = $('flash'); f.style.background = color; f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = `opacity ${ms}ms`; f.style.opacity = 0; })); }
 const modalOpen = () => [...document.querySelectorAll('.modal')].some((m) => !m.hidden) || !$('board').hidden || !$('ending').hidden || busy;
 function openModal(id) { $(id).hidden = false; input.releaseLock(); }
@@ -110,6 +171,7 @@ function buildWorld() {
   posterAct = 0; decaySig = '';
   world.setNight(night, s.act);
   world.bright = DEV;
+  helper.reset(); shownOnce = false; showBought();
 }
 
 // fields the people walk along
@@ -198,6 +260,14 @@ const town = new Town({
   tea: () => E.lvl(s, 'tea') > 0, ctx: () => ctx,
 });
 
+// the wind-up helper
+const helper = new Helper({
+  world: () => world, s: () => s,
+  near: (x, z) => Math.hypot(x - world.player.x, z - world.player.z),
+  sound: (k, n) => { if (k === 'pick') audio.pick(n); },
+  deposit: (kinds) => { for (const k of kinds) if (s.box.length < 40) s.box.push(k); if (Math.hypot(world.player.x - 1.85, world.player.z - 1.5) < 12) audio.drip(); },
+});
+
 // ---------------------------------------------------------------- files: everyone in town, with a picture
 const portraits = new Map();
 function portraitOf(r) {
@@ -236,6 +306,7 @@ function openFiles() {
 }
 const toggleFiles = () => { if (!$('files').hidden) { $('files').hidden = true; return; } if (!modalOpen()) openFiles(); };
 $('filesbtn').addEventListener('click', () => { audio.page(); toggleFiles(); });
+$('jobs').addEventListener('click', () => { $('jobs').classList.toggle('open'); audio.page(); drawJobs(); });
 
 // ---------------------------------------------------------------- chairs and what's in them
 const mach = (i) => world.machines[i];
@@ -251,7 +322,7 @@ function seatPerson(p, i) {
   p.state = 'seated'; p.machine = i; p.hold(null); p.gest = null; p.task = null; p.plan = [];
   p.sitAt(w.sit.x, w.sit.z, w.sit.yaw, w.sitY, 'strap');
   const r = res(p); if (r && r.st !== 'clinic') { r.st = 'clinic'; town.note(p.rid, 'vol'); }
-  audio.whirr();
+  audio.whirr(); job('seat'); world.squash(w.g, 0.05);
 }
 // make sure everyone who should be in a chair is sitting in it (after loading, or time away)
 function syncChairs() {
@@ -275,7 +346,11 @@ function drawChairs(dt) {
   humNear = 99;
   for (let i = 0; i < E.MAX_CHAIRS; i++) {
     const m = s.machines[i], w = mach(i), on = i < n;
-    w.liquid.scale.y = Math.max(0.001, Math.min(1, m.tank.n / cap)); w.liquid.position.y = 0.19 + w.liquid.scale.y * 0.5;
+    const lv = Math.max(0.001, Math.min(1, m.tank.n / cap));
+    w.lv = w.lv === undefined ? lv : w.lv + (lv - w.lv) * Math.min(1, dt * (lv < w.lv ? 2.6 : 5));
+    w.wob = Math.max(0, (w.wob || 0) - dt * 1.4);
+    const wb = Math.sin(world.time * 21 + i) * w.wob * 0.07;
+    w.liquid.scale.set(1 + wb, Math.max(0.001, w.lv * (1 - wb * 0.5)), 1 - wb); w.liquid.position.y = 0.19 + w.liquid.scale.y * 0.5;
     w.liquid.material.color.set(tierColor(m.tank));
     const working = on && m.cur && m.tank.n < cap;
     w.lamp.material.color.set(!on ? 0x333333 : m.body ? 0x8a0010 : m.tank.n >= cap ? 0xffc040 : working ? 0x60e070 : 0x9aa0a0);
@@ -284,6 +359,9 @@ function drawChairs(dt) {
     // the dome comes down over whoever is sitting there
     const want = m.cur?.who || m.body ? 1.4 : 1.62;
     w.dome.position.y += (want - w.dome.position.y) * Math.min(1, dt * 2.5);
+    if (w.domeX === undefined) w.domeX = w.dome.position.x;
+    w.dome.position.x = w.domeX + (working ? Math.sin(world.time * 53 + i * 2) * 0.004 : 0);
+    w.dome.rotation.z = working ? Math.sin(world.time * 41 + i) * 0.008 : 0;
     w.rod.scale.y = Math.max(0.01, 1.95 - (w.dome.position.y + 0.21));
     w.bubbles.forEach((b, k) => { const top = 0.19 + w.liquid.scale.y; b.visible = working && top > 0.32; if (b.visible) { b.position.y = 0.25 + ((world.time * 0.5 + k * 0.23) % 1) * (top - 0.28); } });
     if (working) humNear = Math.min(humNear, Math.hypot(w.x - world.player.x, w.z - world.player.z));
@@ -309,7 +387,7 @@ function spawnItems(dt) {
   for (const k of Object.keys(spawnT)) {
     const have = world.items.filter((it) => it.kind === k).length;
     if (have >= Math.floor(CAPS[k] * sp)) continue;
-    if ((spawnT[k] += dt * rs) >= RATE[k]) { spawnT[k] = 0; world.spawnItem(k); }
+    if ((spawnT[k] += dt * rs) >= RATE[k]) { spawnT[k] = 0; world.spawnItem(k !== 'musicbox' && Math.random() < E.goldChance(s) ? E.goldOf(k) : k); }
   }
 }
 const bag = () => E.stat(s, 'bag');
@@ -339,6 +417,7 @@ function openBoard() {
   boardSig = ''; renderBoard();
 }
 function closeBoard() { $('board').hidden = true; tip.hidden = true; $('detail').hidden = true; selected = null; save(); }
+const seenNodes = new Set();
 function renderBoard() {
   if ($('board').hidden) return;
   $('bw-sp').textContent = fmt(s.sparkle); $('bw-joy').textContent = fmt(s.joy); $('bw-soul').textContent = fmt(s.soul); $('bw-fi').textContent = fmt(s.findings);
@@ -352,10 +431,12 @@ function renderBoard() {
   for (const n of vis) for (const r of n.req) { const m = NODE[r]; if (!vis.includes(m)) continue; const [x1, y1] = nodePos(n), [x2, y2] = nodePos(m); lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${E.lvl(s, r) ? '#e0607a' : 'rgba(0,0,0,.25)'}" stroke-width="2.5" stroke-dasharray="${E.lvl(s, n.id) ? '' : '5 5'}"/>`; }
   svg.innerHTML = lines;
   for (const el of [...treeEl.querySelectorAll('.nd')]) el.remove();
+  const fresh = seenNodes.size > 0;
   for (const n of vis) {
     const el = document.createElement('div');
     const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n);
-    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ' ready'}${n.keep && n.cur !== 'findings' ? ' gate' : ''}${selected === n.id ? ' sel' : ''}`;
+    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ' ready'}${n.keep && n.cur !== 'findings' ? ' gate' : ''}${selected === n.id ? ' sel' : ''}${fresh && !seenNodes.has(n.id + unlocked) ? ' new' : ''}`;
+    seenNodes.add(n.id + unlocked);
     el.dataset.id = n.id;
     const [x, y] = nodePos(n); el.style.left = x + 'px'; el.style.top = y + 'px';
     el.innerHTML = `<div class="nm">${unlocked ? pick(n.name, s.act) : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'done' : ''}</div><div class="cs">${max ? '✓' : unlocked ? `${fmt(cost)} ${CUR[n.cur]}` : ''}</div>`;
@@ -365,7 +446,12 @@ function renderBoard() {
 function buyNode(id, times = 1) {
   let n = 0;
   for (let i = 0; i < times; i++) if (E.buy(s, id)) n++; else break;
-  if (n) { audio.buy(); applyBuy(id); boardSig = ''; renderBoard(); treeEl.querySelector(`[data-id="${id}"]`)?.classList.add('bought'); }
+  if (n) {
+    audio.buy(); applyBuy(id); boardSig = ''; renderBoard();
+    const card = treeEl.querySelector(`[data-id="${id}"]`); card?.classList.add('bought');
+    if (card) confetti(card.getBoundingClientRect(), NODE[id].keep ? 60 : 26);
+    job('buy', n);
+  }
   else audio.no();
   return n;
 }
@@ -425,7 +511,9 @@ $('planbtn').addEventListener('click', () => { if (busy) return; if ($('board').
 
 function applyBuy(id) {
   const l = E.lvl(s, id);
-  if (id === 'machine') log('A new chair is ready in the back room.', 'good', 6);
+  if (id === 'machine') { log('A new chair is ready in the back room.', 'good', 6); const w = mach(E.chairs(s) - 1); if (w) setTimeout(() => world.popIn(w.g, 0.1), 50); }
+  if (id === 'garden' && l === 1) log('Two flower beds are out front. Plant something in them!', 'good', 8);
+  if (id === 'helper' && l === 1) log('A little tin helper is waiting by the donation box. It\'ll tidy up the town for you.', 'good', 8);
   if (id === 'self' && l === 1) log('The test chair is set up in the back room. Just a little tingle.', 'good', 8);
   if (id === 'chute' && l === 1) log('The drop chute is in reception, by the door to the back.', 'good', 7);
   if (id === 'pipes' && l === 1) log('Copper pipes now run from every chair to the big jar in reception.', 'good', 7);
@@ -438,14 +526,13 @@ function applyBuy(id) {
   showBought();
   save();
 }
+let shownOnce = false;
 function showBought() {
   if (!world) return;
-  world.testChair.visible = E.stat(s, 'self') > 0;
-  world.chute.visible = E.stat(s, 'chute') > 0;
-  world.reservoir.visible = E.stat(s, 'pipes') > 0;
-  world.furnace.visible = s.act >= 3;
-  world.donation.visible = E.stat(s, 'box') > 0;
-  world.van.visible = E.canMove(s);
+  const want = { testChair: E.stat(s, 'self') > 0, chute: E.stat(s, 'chute') > 0, reservoir: E.stat(s, 'pipes') > 0, furnace: s.act >= 3, donation: E.stat(s, 'box') > 0, van: E.canMove(s) };
+  for (const [k, v] of Object.entries(want)) { const o = world[k]; if (v && !o.visible && shownOnce) world.popIn(o, 0.05); o.visible = v; }
+  world.setBeds(E.beds(s), s.beds, shownOnce);
+  shownOnce = true;
   if (world.van.visible && !s.seen['van' + s.town]) { s.seen['van' + s.town] = 1; log('A moving van is parked on the road outside. The clinic can move to a new town whenever you like.', s.act >= 3 ? 'bad' : 'good', 10); }
 }
 function actChange(a) {
@@ -522,7 +609,86 @@ const PROMPT = {
   furnace: () => (carryBody ? `Put ${carryBody.name} in` : 'The boiler is warm'),
   van: () => `Move the clinic (+${E.findingsFor(s)} findings)`,
   machine: (h) => machinePrompt(h.i),
+  bed: (h) => bedPrompt(h.i),
+  helper: () => (helper.boost > 0 ? 'Your helper (wound up!)' : `Wind up your helper${helper.carry.length ? ` (${helper.carry.length} found)` : ''}`),
 };
+function growLeft(b) { return Math.max(1, Math.ceil((1 - b.p) * GROW_TIME / E.stat(s, 'grow'))); }
+function bedPrompt(i) {
+  const b = s.beds[i];
+  if (!b) return s.act >= 3 ? 'Plant something' : 'Plant some seeds';
+  if (b.p < 1) return `Growing: ${Math.floor(b.p * 100)}% (${fmtTime(growLeft(b))})`;
+  return `Pick ${b.n ?? E.bedYield(s)} ${ITEMS[b.k].name}${(b.n ?? E.bedYield(s)) > 1 ? 's' : ''}`;
+}
+// the flower beds: plant, wait, pick (and it plants itself again)
+const cropKind = () => (Math.random() < (s.act >= 3 ? 0.5 : 0.28) ? 'shroom' : 'flower');
+function useBed(i) {
+  const b = s.beds[i], B = world.beds[i];
+  if (!b) {
+    s.beds[i] = { k: cropKind(), p: 0 }; audio.plant(); world.squash(B.g, 0.12); world.burst(B.x, 0.45, B.z, 0x8a6a4a, 12, 1.4);
+    floatText({ x: B.x, y: 0.9, z: B.z }, 'Planted!', 'small'); job('plant');
+    if (!s.seen.planted) { s.seen.planted = 1; hint('It\'ll grow while you do other things. Even while you\'re away.', 4); }
+    showBought(); return;
+  }
+  if (b.p < 1) { hint(`Not ready yet. About ${fmtTime(growLeft(b))} to go.`, 1.6); world.squash(B.g, 0.04); return; }
+  const room = bag() - s.carry.length;
+  if (room <= 0) { hint('Your pockets are full.', 2); return; }
+  if (b.n === undefined) b.n = E.bedYield(s);
+  const take = Math.min(room, b.n), got = [];
+  for (let k = 0; k < take; k++) got.push(Math.random() < E.goldChance(s) * 1.5 ? E.goldOf(b.k) : b.k);
+  s.carry.push(...got); b.n -= take; job('harvest', take);
+  audio.pick(s.carry.length); world.squash(B.g, 0.12);
+  got.forEach((k, j) => world.fly(k, new THREE.Vector3(B.x - 0.44 + (j % 5) * 0.22, B.g.position.y + 0.45, B.z), 'hand', 0.34, () => world.kick(0.5), 0.35, j * 0.07));
+  if (got.some((k) => E.golden(k))) { audio.gold(); floatText({ x: B.x, y: 1.0, z: B.z }, 'Golden!', 'gold'); job('gold'); s.golds++; }
+  if (b.n <= 0) { s.beds[i] = { k: cropKind(), p: 0 }; world.burst(B.x, 0.45, B.z, 0x8a6a4a, 8, 1.2); }
+  showBought();
+}
+
+// ---------------------------------------------------------------- little jobs
+let jobsSig = '', jobsShown = false;
+function job(t, n = 1) {
+  if (!jobsShown) return;
+  for (const j of s.jobs) if (j.t === t && !j.done) j.n = Math.min(j.goal, j.n + n);
+}
+function checkJobs() {
+  if (!jobsShown) { if (Object.keys(s.up).length || s.jobsDone) { jobsShown = true; J.fill(s); if (!s.seen.jobs) { s.seen.jobs = 1; log('Little jobs are up on the left. Do them for a bonus!', 'good', 9); } } else return; }
+  for (const j of s.jobs) {
+    if (j.done || j.n < j.goal) continue;
+    j.done = true; s.jobsDone++;
+    const row = document.querySelector(`#joblist [data-id="${j.id}"]`), r = row?.getBoundingClientRect();
+    E.earn(s, { sp: j.cur === 'sparkle' ? j.reward : 0, joy: j.cur === 'joy' ? j.reward : 0, soul: j.cur === 'soul' ? j.reward : 0 });
+    audio.fanfare();
+    if (row) { row.classList.add('done'); confetti(r, 18); coins([r.left + r.width * 0.8, r.top + r.height / 2], j.cur, 8); }
+    log(`${s.act >= 3 ? 'Quota met' : 'Job done'}: +${fmt(j.reward)} ${CUR[j.cur === 'soul' ? 'soul' : j.cur]}`, s.act >= 3 ? 'bad' : 'good', 5);
+    setTimeout(() => { s.jobs = s.jobs.filter((q) => q !== j); J.fill(s); }, 1500);
+  }
+  // swap out jobs that can't be done any more
+  if (s.jobs.some((j) => !j.done && !J.JOBS[j.t].ok(s))) J.fill(s);
+}
+function drawJobs() {
+  const el = $('jobs'); el.hidden = !jobsShown || busy; if (el.hidden) return;
+  $('jobshead').textContent = s.act >= 3 ? 'Quota' : s.act === 2 ? 'Jobs' : 'Little jobs';
+  const sig = s.jobs.map((j) => j.id).join() + s.act;
+  if (sig !== jobsSig) {
+    jobsSig = sig; const list = $('joblist'); const had = new Set([...list.children].map((c) => c.dataset.id)); list.innerHTML = '';
+    for (const j of s.jobs) {
+      const row = document.createElement('div'); row.className = 'job' + (had.size && !had.has(j.id) ? ' new' : '') + (j.done ? ' done' : ''); row.dataset.id = j.id;
+      const sym = j.cur === 'sparkle' ? '✦' : j.cur === 'joy' ? '♥' : '●';
+      row.innerHTML = `<div class="jt"><span></span><b class="${j.cur}">+${fmt(j.reward)} ${sym}</b></div><div class="jb"><i></i></div>`;
+      row.querySelector('span').textContent = J.JOBS[j.t].text(j.goal, s.act, fmt);
+      list.appendChild(row);
+    }
+  }
+  // (folded on a phone: just the job nearest done)
+  const top = [...s.jobs].sort((a, b) => (b.done ? 2 : b.n / b.goal) - (a.done ? 2 : a.n / a.goal))[0];
+  $('jobscount').textContent = $('jobs').classList.contains('open') ? '▴' : `${s.jobs.length} ▾`;
+  for (const j of s.jobs) {
+    const row = document.querySelector(`#joblist [data-id="${j.id}"]`); if (!row) continue;
+    row.classList.toggle('top', j === top);
+    row.querySelector('i').style.width = (j.n / j.goal * 100) + '%';
+    const sp = row.querySelector('span'), txt = J.JOBS[j.t].text(j.goal, s.act, fmt) + (j.goal > 1 && !j.done ? ` (${fmt(j.n)}/${fmt(j.goal)})` : '');
+    if (sp.textContent !== txt) sp.textContent = txt;
+  }
+}
 function machinePrompt(i) {
   const m = s.machines[i];
   if (i >= E.chairs(s)) return 'Not set up yet';
@@ -574,6 +740,7 @@ function useOnPerson(q) {
   if (q.pale) { town.talkTo(q); return; }
   if (E.stat(s, 'invite') && s.act >= 2) { follow(); q.volunteer = true; q.face = 'happy'; bubbleSay(q, S.rand(['"The clinic? Sure, why not!"', '"I have heard good things!"', '"Well... alright."', '"My friend went there. I haven\'t seen them since."'])); return; }
   const item = town.talkTo(q);
+  if (!q.helloJob) { q.helloJob = 1; job('talk'); }
   if (item) {
     if (s.carry.length < bag()) { s.carry.push(item); audio.pick(s.carry.length); hint(`${q.name} gave you a ${ITEMS[item].name}.`, 2.5); town.note(q.rid, 'gift', { item: ITEMS[item].name }); }
     else hint(`${q.name} wants to give you something, but your pockets are full.`, 2.5);
@@ -588,12 +755,28 @@ function use(ndc = null) {
   switch (h.type) {
     case 'board': openBoard(); break;
     case 'clock': log(`It's ${clock()} on ${S.fill('{day}')}.`, '', 5); break;
-    case 'chute': if (s.carry.length) { s.chute.push(...s.carry); s.carry = []; audio.pick(3); } break;
-    case 'donation': { const room = bag() - s.carry.length; if (!s.box.length) break; if (room <= 0) { hint('Your pockets are full.', 2); break; } s.carry.push(...s.box.splice(0, room)); audio.pick(2); break; }
+    case 'chute': if (s.carry.length) {
+      const items = s.carry.splice(0); s.chute.push(...items); audio.pick(3); job('chute', items.length); job('load', items.length);
+      const top = new THREE.Vector3(2.3, 1.45, -5.4);
+      items.slice(0, 8).forEach((k, j) => world.fly(k, 'hand', top.clone(), 0.34, () => { world.burst(top.x, top.y, top.z, 0xffe080, 4, 1); if (j === Math.min(8, items.length) - 1) world.squash(world.chute, 0.14); }, 0.35, j * 0.06));
+      floatText(top, `${items.length} in`, 'small');
+    } break;
+    case 'donation': {
+      const room = bag() - s.carry.length; if (!s.box.length) { world.squash(world.donation, 0.06); break; }
+      if (room <= 0) { hint('Your pockets are full.', 2); break; }
+      const got = s.box.splice(0, room); s.carry.push(...got); audio.pick(2); job('box');
+      if (got.some((k) => E.golden(k))) { audio.gold(); job('gold'); }
+      world.squash(world.donation, 0.14);
+      const from = new THREE.Vector3(1.85, 0.85, 1.05);
+      got.slice(0, 8).forEach((k, j) => world.fly(k, from.clone(), 'hand', 0.3, () => world.kick(0.5), 0.35, j * 0.055));
+      break;
+    }
+    case 'bed': useBed(h.i); break;
+    case 'helper': helper.wind(); audio.windup(); world.burst(helper.x, 0.8, helper.z, 0xffe080, 10, 1.6); floatText({ x: helper.x, y: 1.1, z: helper.z }, 'Wind wind wind!', 'small'); job('wind'); break;
     case 'test': {
       if (s.flags.final) { ending(); break; }
       const v = E.selfTest(s);
-      if (v) { audio.whirr(); audio.giggle(); flash(s.act >= 3 ? '#600' : '#ffe890', 0.5, 700); log(selfLine(), s.act >= 3 ? 'bad' : 'good', 6); world.burst(-2.4, 1.4, -15, 0xffd860, 20, 2); }
+      if (v) { audio.whirr(); audio.giggle(); flash(s.act >= 3 ? '#600' : '#ffe890', 0.5, 700); log(selfLine(), s.act >= 3 ? 'bad' : 'good', 6); world.burst(-2.4, 1.4, -15, 0xffd860, 20, 2); world.squash(world.testChair, 0.1); showGain([innerWidth / 2, innerHeight * 0.55], v); job('self'); }
       else audio.no();
       break;
     }
@@ -601,7 +784,7 @@ function use(ndc = null) {
       const got = E.stat(s, 'furnace') ? 3 * E.stat(s, 'soulMult') : 0;
       E.earn(s, { sp: 0, joy: 0, soul: got }); dropPerson(carryBody); carryBody = null;
       audio.boom(); world.furnaceLight.intensity = 14; world.burst(2.6, 0.8, -14.4, 0xff6020, 30, 3);
-      if (got) log(`+${fmt(got)} souls`, 'bad', 4);
+      if (got) { floatText({ x: 2.6, y: 1.4, z: -14.6 }, `+${fmt(got)} souls`, 'soul'); coins({ x: 2.6, y: 1.4, z: -14.6 }, 'soul', 6); }
     } break;
     case 'van': confirmBox(`Move the clinic to a new town? You keep your findings, joy and souls, and everything marked "kept". The rest of the plan, and your sparkle, stay here. (+${E.findingsFor(s)} findings)`, moveTown); break;
     case 'machine': useMachine(h.i); break;
@@ -628,8 +811,7 @@ function useMachine(i) {
   if (m.tank.n) {
     const got = E.empty(s, m); did = true; audio.pour(); audio.amber();
     world.burst(w.x - w.f * 0.9, 1.2, w.z, tierColor(got), 14, 2);
-    const parts = []; if (got.sp) parts.push(`+${fmt(got.sp)} sparkle`); if (got.joy) parts.push(`+${fmt(got.joy)} joy`); if (got.soul) parts.push(`+${fmt(got.soul)} souls`);
-    hint(parts.join('  '), 1.6);
+    w.wob = 1; showGain({ x: w.x - w.f * 0.9, y: 1.5, z: w.z }, got); job('empty');
   }
   const f = followers();
   if (f.length && !personIn(m)) {
@@ -638,7 +820,12 @@ function useMachine(i) {
     if (!did) { hint(`Wait for ${f[0].name} to catch up.`, 2); return; }
   }
   const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - itemsWaiting(m);
-  if (s.carry.length && room > 0) { for (const k of s.carry.splice(0, room)) m.hop.push({ k }); audio.pick(1); did = true; }
+  if (s.carry.length && room > 0) {
+    const items = s.carry.splice(0, room); for (const k of items) m.hop.push({ k }); audio.pick(1); did = true; job('load', items.length);
+    const to = w.seatSpot.getWorldPosition(new THREE.Vector3());
+    items.forEach((k, j) => world.fly(k, 'hand', to.clone(), 0.36, () => { world.burst(to.x, to.y + 0.1, to.z, E.golden(k) ? 0xffd040 : 0xffe080, 5, 1); if (j === items.length - 1) world.squash(w.g, 0.04); }, 0.35, j * 0.07));
+    world.kick(-0.4);
+  }
   if (!did && !m.cur) hint(s.carry.length ? 'It\'s full up.' : 'Find something to put in it.', 2);
 }
 
@@ -697,8 +884,9 @@ function escapes(dt) {
 }
 function finished(e) {
   const w = mach(e.i);
+  world.squash(w.dome, e.who ? 0.16 : 0.08); w.wob = Math.max(w.wob || 0, 0.5);
   if (!e.who) {
-    world.burst(w.x, 1.0, w.z, e.k === 'shroom' ? 0x9fe8ff : 0xffe080, 10, 1.8); audio.drip();
+    world.burst(w.x, 1.0, w.z, e.k === 'shroom' ? 0x9fe8ff : E.golden(e.k) ? 0xffd040 : 0xffe080, 10, 1.8); audio.drip();
     const L = S.LINES[e.k]?.[s.act - 1]; if (L && L.length && Math.random() < 0.18) log(S.fill(S.rand(L)), '', 6);
     return;
   }
@@ -731,7 +919,7 @@ function moveTown() {
     for (const p of [...people]) dropPerson(p);
     carryBody = null; s.carryBody = null;
     const got = E.move(s);
-    s.res = newRoster(s.town); s.flyers = {}; s.lost = 0;
+    s.res = newRoster(s.town); s.flyers = {}; s.lost = 0; J.fill(s);
     buildWorld(); syncChairs(); applyAct(); decay();
     world.player.x = 4.2; world.player.z = -3.4; world.player.yaw = Math.PI * 0.62;
     darkButton(`Open up in ${TOWNS[Math.min(s.town, 3)]}`, () => { busy = false; input.enabled = true; log(`+${got} findings. The clinic plan has a new corner for them.`, 'good', 10); save(); });
@@ -811,6 +999,9 @@ const CHEATS = [
     ['Fill every jar', () => { const cap = E.stat(s, 'tank'); s.machines.forEach((m, i) => { if (i < E.chairs(s) && !m.tank.n) { m.tank.n = cap; m.tank.sp = 50 * cap; m.tank.joy = s.act >= 2 ? 2 * cap : 0; m.tank.soul = s.act >= 3 ? cap : 0; } }); }],
     ['Fill pockets', () => { while (s.carry.length < bag()) s.carry.push(S.rand(['flower', 'toy', 'shroom'])); }],
     ['Send a volunteer', () => { if (s.act < 2) { hint('Nobody volunteers until the clinic starts its study.', 3); return; } arrT = 0; }],
+    ['Grow the beds', () => { for (let i = 0; i < E.beds(s); i++) { if (!s.beds[i]) s.beds[i] = { k: 'flower', p: 0 }; s.beds[i].p = 1; } showBought(); }],
+    ['Finish my jobs', () => { for (const j of s.jobs) j.n = j.goal; }],
+    ['Golden things', () => { for (let k = 0; k < 6; k++) world.spawnItem(S.rand(['gflower', 'gtoy', 'gshroom'])); hint('Golden things are lying about town.', 3); }],
     ['Calm the town', () => { s.fear = 0; }],
     ['Scare the town', () => { s.fear = E.fearCap(s) * 0.8; }],
   ]],
@@ -869,6 +1060,24 @@ function goalText() {
 // ---------------------------------------------------------------- every frame
 const trail = {}; let doorNear = false;
 let saveT = 10, uiT = 0, promptT = 0, nightT = 30, collectT = 0, guideT = 1, decayT = 0, heartT = 0, flickT = 0, chatT = 50;
+const piped = { sp: 0, joy: 0, soul: 0 }; let pipedT = 1.4;
+const shown = { sp: null, joy: null, soul: null, fi: null }, shownTxt = {};
+let lastLifeSp = null, lastCarry = 0, lastGoal = '';
+function ripe(i) {
+  const B = world.beds[i]; if (!B) return;
+  world.burst(B.x, 0.8, B.z, 0xffe080, 14, 1.6); world.squash(B.g, 0.1);
+  if (Math.hypot(world.player.x - B.x, world.player.z - B.z) < 14) audio.chime();
+  if (!s.seen.ripe) { s.seen.ripe = 1; log(s.act >= 3 ? 'Something has come up in the plots out front.' : 'A flower bed out front is ready to pick!', 'good', 7); }
+  world.setCrop(B, s.beds[i]);
+}
+// counters roll up and down instead of jumping
+function rollCounters(dt) {
+  for (const [k, key] of [['sp', 'sparkle'], ['joy', 'joy'], ['soul', 'soul'], ['fi', 'findings']]) {
+    const v = s[key]; let d = shown[k] ?? v;
+    d += (v - d) * Math.min(1, dt * 6); if (Math.abs(v - d) < Math.max(0.5, Math.abs(v) * 0.002)) d = v;
+    shown[k] = d; const tx = fmt(d); if (shownTxt[k] !== tx) { shownTxt[k] = tx; $(k).textContent = tx; }
+  }
+}
 function frame(dt) {
   if (!world) return;
   const paused = modalOpen();
@@ -876,13 +1085,27 @@ function frame(dt) {
   const p = world.player;
   // the clinic keeps running, even with the board open
   const ev = E.step(s, dt);
-  for (const e of ev) if (e.type === 'done') finished(e); else if (e.type === 'piped') { world.resLiquid.scale.y = Math.min(2.4, world.resLiquid.scale.y + 0.25); }
+  for (const e of ev) {
+    if (e.type === 'done') finished(e);
+    else if (e.type === 'piped') { world.resLiquid.scale.y = Math.min(2.4, world.resLiquid.scale.y + 0.25); for (const k of ['sp', 'joy', 'soul']) piped[k] += e.got[k]; }
+    else if (e.type === 'ripe') ripe(e.i);
+  }
+  if ((pipedT -= dt) <= 0) {
+    pipedT = 1.4;
+    if (piped.sp + piped.joy + piped.soul > 0) {
+      const R = { x: -2.4, y: 2.1, z: -5.35 };
+      if (world.inside() && Math.hypot(p.x - R.x, p.z - R.z) < 14) { showGain(R, piped, 0.5); world.squash(world.reservoir, 0.05); }
+      else { bump('sp'); }
+      piped.sp = piped.joy = piped.soul = 0;
+    }
+  }
   world.resLiquid.scale.y = Math.max(0.5, world.resLiquid.scale.y - dt * 0.15); world.resLiquid.position.y = 0.2 + world.resLiquid.scale.y * 0.5 * 0.6;
   world.resLiquid.material.color.set(s.act >= 3 ? TIER.soul : s.act === 2 ? TIER.joy : TIER.sp);
   if (!paused && input.enabled) {
     p.yaw -= k.lookX * prefs.sens; p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - k.lookY * prefs.sens));
     let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1) * (fastWalk ? 2.5 : 1);
     const moved = world.move(dt, k.x, k.y, speed);
+    world.sprint = !!k.sprint && moved > 0;
     if (moved && Math.floor(p.bob / Math.PI) !== Math.floor((p.bob - moved * 2.6) / Math.PI)) audio.step2();
     for (const e of k.events) if (e === 'use') use(); else if (e?.tap) use(e.tap);
   }
@@ -898,7 +1121,14 @@ function frame(dt) {
   if ((collectT -= dt) <= 0) {
     collectT = 0.1;
     const room = carryBody ? 0 : bag() - s.carry.length;
-    if (room > 0) for (const it of world.collectNear(E.stat(s, 'reach'), room)) { s.carry.push(it.kind); audio.pick(s.carry.length); }
+    if (room > 0) {
+      const got = world.collectNear(E.stat(s, 'reach'), room);
+      for (const it of got) {
+        s.carry.push(it.kind); audio.pick(s.carry.length);
+        if (E.golden(it.kind)) { audio.gold(); s.golds++; job('gold'); floatText({ x: it.x, y: it.y + 0.7, z: it.z }, 'Golden!', 'gold'); if (!s.seen.gold) { s.seen.gold = 1; log('A golden one! Worth eight times as much in a chair.', 'good', 7); } }
+      }
+      if (got.length) job('collect', got.length);
+    }
   }
   spawnItems(dt);
   // the player field, for things that follow you
@@ -906,7 +1136,7 @@ function frame(dt) {
   if ((pFieldT -= dt) <= 0 && (pc !== pCell || !pField)) { pCell = pc; pFieldT = 0.25; pField = world.bfs([[p.x, p.z]]); }
   ctx.flee = E.stat(s, 'flee'); ctx.locks = E.stat(s, 'locks'); ctx.hunt = E.stat(s, 'hunt');
   clockT += dt; ctx.people = people;
-  town.update(dt); arrivals(dt); escapes(dt);
+  town.update(dt); arrivals(dt); escapes(dt); helper.update(dt);
   // carrying someone through town is noticed
   if (carryBody && !world.inside() && (witT -= dt) <= 0) { witT = 1; town.witness('body', carryBody.name); }
   if ((guideT -= dt) <= 0) { guideT = 1; guide(); checkin(); syncChairs(); showBought(); }
@@ -952,14 +1182,20 @@ function frame(dt) {
     $('prompt').textContent = text; $('crosshair').classList.toggle('hot', hot);
     $('clicktolook').hidden = input.locked || input.lockFailed || input.device === 'touch' || paused || !input.enabled;
   }
+  rollCounters(dt);
+  if (lastLifeSp !== null && s.life.sp > lastLifeSp) job('earn', s.life.sp - lastLifeSp);
+  lastLifeSp = s.life.sp;
   if ((uiT -= dt) <= 0) {
     uiT = 0.2;
-    $('sp').textContent = fmt(s.sparkle);
-    $('r-joy').hidden = s.act < 2; $('joy').textContent = fmt(s.joy);
-    $('r-soul').hidden = s.act < 3; $('soul').textContent = fmt(s.soul);
-    $('r-fi').hidden = !s.moves && !s.findings; $('fi').textContent = fmt(s.findings);
+    $('r-joy').hidden = s.act < 2;
+    $('r-soul').hidden = s.act < 3;
+    $('r-fi').hidden = !s.moves && !s.findings;
     const ct = carryText(); $('carry').textContent = ct; $('carry').hidden = !ct;
+    if (s.carry.length > lastCarry) popEl($('carry')); lastCarry = s.carry.length;
     const gl = goalText(); $('goal').textContent = gl; $('goal').hidden = !gl;
+    if (gl !== lastGoal && lastGoal) popEl($('goal'), 'flashy'); lastGoal = gl;
+    $('planbtn').classList.toggle('ready', s.sparkle >= 8 && NODES.some((n) => n.cur !== 'findings' && E.canBuy(s, n)));
+    checkJobs(); drawJobs();
     const fl = followers(); $('follow').hidden = !fl.length; $('follow').textContent = fl.length ? `With you: ${fl.map((q) => q.name).join(', ')}` : '';
     $('mood').hidden = s.act < 2; $('moodbar').style.width = E.willing(s) * 100 + '%';
     $('moodtxt').textContent = s.act < 2 ? '' : E.willing(s) > 0.7 ? 'The town is happy to help' : E.willing(s) > 0.35 ? 'The town is getting nervous' : E.canMove(s) ? 'The town is afraid. Time to move on?' : 'The town is afraid';
@@ -998,6 +1234,9 @@ function cameBack(secs) {
   const parts = [];
   if (got.sp >= 1) parts.push(`${fmt(got.sp)} sparkle`); if (got.joy >= 1) parts.push(`${fmt(got.joy)} joy`); if (got.soul >= 1) parts.push(`${fmt(got.soul)} souls`);
   if (secs >= 60 && parts.length) log(S.fill(S.AWAY[Math.min(2, s.act - 1)], { away: fmtTime(secs) }) + ` (+${parts.join(', ')})`, s.act === 1 ? 'good' : 'bad', 14);
+  if (secs >= 60 && s.beds.slice(0, E.beds(s)).some((b) => b && b.p >= 1)) log(s.act >= 3 ? 'Something has come up in the plots out front.' : 'Your flower beds are ready to pick.', 'good', 10);
+  if (secs >= 60 && E.stat(s, 'helper') && s.box.length) log(`Your helper filled the donation box while you were gone (${s.box.length} things).`, s.act >= 3 ? '' : 'good', 10);
+  if (world) showBought();
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); save(); }
@@ -1047,7 +1286,7 @@ window.__game = {
   use, lookPerson, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
   look(x, z, yaw, pitch = 0) { const p = world.player; p.x = x; p.z = z; p.yaw = yaw; p.pitch = pitch; },
   tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
-  get carryBody() { return carryBody; }, town, bubbleSay, openFiles, toggleCheats, cheatAct,
+  get carryBody() { return carryBody; }, town, bubbleSay, openFiles, toggleCheats, cheatAct, cameBack, helper, useBed, showBought, floatText, coins, confetti, checkJobs,
   setHour(h) { hourOverride = h; },
   skipIntro() { darkTimers.forEach(clearTimeout); s.seen.intro = 1; busy = false; $('dark').classList.add('gone'); input.enabled = true; },
 };

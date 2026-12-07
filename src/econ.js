@@ -1,5 +1,5 @@
 // The clinic's books, free of the page so they can run while you're away (or in a test).
-import { NODES, NODE, BASE, ITEMS } from './data.js';
+import { NODES, NODE, BASE, ITEMS, GROW_TIME, MAX_BEDS } from './data.js';
 
 export const MAX_CHAIRS = 6;
 const slot = () => ({ hop: [], cur: null, tank: { n: 0, sp: 0, joy: 0, soul: 0 }, body: null });
@@ -11,6 +11,7 @@ export function newState() {
     life: { sp: 0, joy: 0, soul: 0 }, people: 0, escapes: 0, caught: 0, moves: 0,
     machines: Array.from({ length: MAX_CHAIRS }, slot),
     carry: [], chute: [], box: [], boxT: 0, selfT: 0, selfUses: 0,
+    beds: [], jobs: [], jobsDone: 0, helpT: 0, golds: 0,
     flags: {}, seen: {}, playTime: 0, lastSeen: Date.now(), firstDate: new Date().toDateString(),
   };
 }
@@ -74,6 +75,9 @@ export function step(s, dt, ev = []) {
     while (s.boxT >= 1) { s.boxT -= 1; if (s.box.length < 40) s.box.push(boxItem()); }
   }
   if (stat(s, 'chute')) while (s.box.length && s.chute.length < 200) s.chute.push(s.box.shift());
+  // the flower beds
+  const nb = beds(s), gr = stat(s, 'grow') / GROW_TIME;
+  for (let i = 0; i < nb; i++) { const b = s.beds[i]; if (b && b.p < 1) { b.p = Math.min(1, b.p + dt * gr); if (b.p >= 1) ev.push({ type: 'ripe', i }); } }
   // the chairs
   const n = chairs(s), cap = stat(s, 'tank');
   for (let i = 0; i < n; i++) {
@@ -106,10 +110,25 @@ export function step(s, dt, ev = []) {
 export function offline(s, secs) {
   const t = Math.min(secs, 12 * 3600), before = { sp: s.life.sp, joy: s.life.joy, soul: s.life.soul };
   const ev = []; let left = t;
-  while (left > 0) { const d = Math.min(5, left); step(s, d, ev); left -= d; }
+  // the wind-up helper keeps filling the donation box
+  const hr = helperRate(s);
+  while (left > 0) {
+    const d = Math.min(5, left); step(s, d, ev); left -= d;
+    if (hr) { s.helpT += d * hr / 60; while (s.helpT >= 1) { s.helpT -= 1; if (s.box.length < 40) s.box.push(boxItem(Math.random() * 0.8)); } }
+    if (stat(s, 'chute')) while (s.box.length && s.chute.length < 200) s.chute.push(s.box.shift());
+  }
   s.playTime -= t; // time away isn't time played
   return { sp: s.life.sp - before.sp, joy: s.life.joy - before.joy, soul: s.life.soul - before.soul, done: ev.filter((e) => e.type === 'done'), secs: t };
 }
+
+// the flower beds and the helper
+export const beds = (s) => Math.min(MAX_BEDS, stat(s, 'beds'));
+export const bedYield = (s) => stat(s, 'bunch');
+export const helperRate = (s) => (stat(s, 'helper') ? 3 * stat(s, 'helpSpeed') : 0); // things a minute
+export const helperBag = (s) => 2 + lvl(s, 'springs');
+export const goldChance = (s) => Math.min(0.5, stat(s, 'gold'));
+export const golden = (k) => !!ITEMS[k]?.gold;
+export const goldOf = (k) => (ITEMS['g' + k] ? 'g' + k : k);
 
 // the test chair
 export const SELF_COOLDOWN = 40;
@@ -134,7 +153,7 @@ export function move(s) {
   s.findings += got; s.moves++; s.town++;
   for (const n of NODES) if (n.cur === 'sparkle' && !n.keep) delete s.up[n.id];
   s.sparkle = 0; s.fear = 0; s.drained = 0; s.tt = { sp: 0, joy: 0, soul: 0 };
-  s.machines = Array.from({ length: MAX_CHAIRS }, slot); s.carry = []; s.chute = []; s.box = []; s.boxT = 0;
+  s.machines = Array.from({ length: MAX_CHAIRS }, slot); s.carry = []; s.chute = []; s.box = []; s.boxT = 0; s.beds = []; s.helpT = 0;
   return got;
 }
 

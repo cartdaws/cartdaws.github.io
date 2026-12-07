@@ -5,31 +5,43 @@ const N = [];
 const node = (o) => N.push({ cur: 'sparkle', act: 1, max: 1, g: 2, req: [], ...o });
 
 // ---- the first wing: sparkle (things, plants, you)
-node({ id: 'speed', name: ['Happy hum', 'Happy hum', 'Hungry hum'], stat: 'speed', mul: 1.2, base: 10, g: 1.55, max: 20, x: 0, y: 0,
+node({ id: 'speed', name: ['Happy hum', 'Happy hum', 'Hungry hum'], stat: 'speed', mul: 1.2, base: 8, g: 1.5, max: 20, x: 0, y: 0,
   desc: ['The machines hum a little faster. +20% speed.', 'The machines work faster. +20% speed.', 'They empty quicker. +20% speed.'] });
-node({ id: 'bag', name: 'Roomy pockets', stat: 'bag', add: 1, base: 12, g: 1.8, max: 8, x: -1, y: -1, req: ['speed'], desc: 'Carry one more thing at a time.' });
-node({ id: 'yield', name: ['Gentle suction', 'Firm suction', 'Thorough suction'], stat: 'spMult', mul: 1.25, base: 20, g: 1.6, max: 25, x: 0, y: -1, req: ['speed'],
+node({ id: 'bag', name: 'Roomy pockets', stat: 'bag', add: 1, base: 10, g: 1.7, max: 8, x: -1, y: -1, req: ['speed'], desc: 'Carry one more thing at a time.' });
+node({ id: 'yield', name: ['Gentle suction', 'Firm suction', 'Thorough suction'], stat: 'spMult', mul: 1.25, base: 16, g: 1.55, max: 25, x: 0, y: -1, req: ['speed'],
   desc: ['Coax out 25% more sparkle.', 'Draw out 25% more sparkle.', 'Leave nothing behind. +25% sparkle.'] });
-node({ id: 'machine', name: ['Another comfy chair', 'Another chair', 'Another chair'], stat: 'machines', add: 1, base: 25, g: 3.4, max: 5, x: 1, y: -1, req: ['speed'],
+node({ id: 'machine', name: ['Another comfy chair', 'Another chair', 'Another chair'], stat: 'machines', add: 1, base: 18, g: 3.0, max: 5, x: 1, y: -1, req: ['speed'],
   desc: ['One more extraction chair in the back room. Everyone deserves a turn!', 'One more chair in the back room.', 'One more chair. They are never empty for long.'] });
-node({ id: 'shoes', name: 'Squeaky shoes', stat: 'walk', mul: 1.08, base: 18, g: 1.7, max: 10, x: -2, y: -2, req: ['bag'], desc: 'Walk 8% faster.' });
-node({ id: 'spawn', name: ['Lost property', 'Lost property', 'Nobody needs these now'], stat: 'spawn', mul: 1.2, base: 40, g: 1.75, max: 12, x: -1, y: -2, req: ['bag'],
+node({ id: 'shoes', name: 'Squeaky shoes', stat: 'walk', mul: 1.08, base: 14, g: 1.6, max: 10, x: -2, y: -2, req: ['bag'], desc: 'Walk 8% faster.' });
+node({ id: 'spawn', name: ['Lost property', 'Lost property', 'Nobody needs these now'], stat: 'spawn', mul: 1.2, base: 30, g: 1.65, max: 12, x: -1, y: -2, req: ['bag'],
   desc: ['20% more things to find around town.', '20% more things lying around town.', 'Their belongings lie everywhere. 20% more.'] });
-node({ id: 'tank', name: 'Bigger jars', stat: 'tank', add: 2, base: 30, g: 1.9, max: 10, x: 0, y: -2, req: ['yield'], desc: 'Each chair holds two more helpings before it needs emptying.' });
-node({ id: 'hopper', name: ['Waiting tray', 'Waiting tray', 'Queue'], stat: 'hopper', add: 1, base: 45, g: 2.1, max: 5, x: 1, y: -2, req: ['machine'], desc: 'Each chair can hold one more thing waiting its turn.' });
-node({ id: 'self', name: ['Try it yourself', 'Try it yourself', 'Again'], stat: 'self', add: 1, base: 60, x: 2, y: -2, req: ['machine'],
+node({ id: 'tank', name: 'Bigger jars', stat: 'tank', add: 2, base: 24, g: 1.8, max: 10, x: 0, y: -2, req: ['yield'], desc: 'Each chair holds two more helpings before it needs emptying.' });
+node({ id: 'hopper', name: ['Waiting tray', 'Waiting tray', 'Queue'], stat: 'hopper', add: 1, base: 35, g: 2.0, max: 5, x: 1, y: -2, req: ['machine'], desc: 'Each chair can hold one more thing waiting its turn.' });
+node({ id: 'self', name: ['Try it yourself', 'Try it yourself', 'Again'], stat: 'self', add: 1, base: 40, x: 2, y: -2, req: ['machine'],
   desc: ['Unlocks the test chair. Just a little tingle. Totally safe.', 'The test chair. You know what it does.', 'The test chair. There is not much left to take.'] });
-node({ id: 'reach', name: 'Long arms', stat: 'reach', add: 0.6, base: 80, g: 1.9, max: 5, x: -3, y: -3, req: ['shoes'], desc: 'Pick things up from further away.' });
-node({ id: 'respawn', name: ['Tidy town', 'Tidy town', 'Quiet town'], stat: 'respawn', mul: 1.25, base: 120, g: 1.8, max: 10, x: -2, y: -3, req: ['spawn'], desc: 'Things turn up around town 25% faster.' });
-node({ id: 'box', name: ['Donation box', 'Donation box', 'Donation box'], stat: 'box', add: 1, base: 150, g: 1.42, max: 25, x: -1, y: -3, req: ['spawn'],
+node({ id: 'reach', name: 'Long arms', stat: 'reach', add: 0.6, base: 60, g: 1.8, max: 5, x: -3, y: -3, req: ['shoes'], desc: 'Pick things up from further away.' });
+node({ id: 'respawn', name: ['Tidy town', 'Tidy town', 'Quiet town'], stat: 'respawn', mul: 1.25, base: 90, g: 1.7, max: 10, x: -2, y: -3, req: ['spawn'], desc: 'Things turn up around town 25% faster.' });
+node({ id: 'box', name: ['Donation box', 'Donation box', 'Donation box'], stat: 'box', add: 1, base: 90, g: 1.4, max: 25, x: -1, y: -3, req: ['spawn'],
   desc: ['Kind neighbours leave something in the box by the door now and then. Even while you\'re away!', 'Neighbours still leave things in the box by the door.', 'Things still turn up in the box. You don\'t ask who brings them.'] });
-node({ id: 'chute', name: 'Drop chute', stat: 'chute', add: 1, base: 350, x: 0, y: -3, req: ['tank'], desc: 'A chute in reception. Drop things in and the chairs help themselves. The donation box empties into it too.' });
-node({ id: 'pipes', name: 'Copper pipes', stat: 'pipes', add: 1, base: 900, x: 1, y: -3, req: ['hopper', 'chute'], desc: 'The chairs empty themselves into the big jar in reception. No more carrying jars!' });
-node({ id: 'steady', name: ['Steady hands', 'Steady hands', 'You can take it'], stat: 'selfMult', mul: 1.6, base: 200, g: 1.9, max: 10, x: 2, y: -3, req: ['self'],
+node({ id: 'chute', name: 'Drop chute', stat: 'chute', add: 1, base: 220, x: 0, y: -3, req: ['tank'], desc: 'A chute in reception. Drop things in and the chairs help themselves. The donation box empties into it too.' });
+node({ id: 'pipes', name: 'Copper pipes', stat: 'pipes', add: 1, base: 600, x: 1, y: -3, req: ['hopper', 'chute'], desc: 'The chairs empty themselves into the big jar in reception. No more carrying jars!' });
+node({ id: 'steady', name: ['Steady hands', 'Steady hands', 'You can take it'], stat: 'selfMult', mul: 1.6, base: 150, g: 1.8, max: 10, x: 2, y: -3, req: ['self'],
   desc: ['The test chair gives 60% more. You feel great!', 'The test chair gives 60% more. You feel fine.', 'The test chair gives 60% more. You don\'t feel much.'] });
-node({ id: 'shine', name: ['Polish', 'Refine', 'Distil'], stat: 'spMult', mul: 2, base: 2500, g: 4, max: 6, x: 0, y: -4, req: ['chute'], desc: 'Sparkle is worth double.' });
-node({ id: 'study', name: 'Wellness study', stat: 'study', add: 1, base: 30000, x: 1, y: -5, req: ['shine', 'pipes'], keep: true,
+node({ id: 'shine', name: ['Polish', 'Refine', 'Distil'], stat: 'spMult', mul: 2, base: 1500, g: 3.6, max: 6, x: 0, y: -4, req: ['chute'], desc: 'Sparkle is worth double.' });
+node({ id: 'study', name: 'Wellness study', stat: 'study', add: 1, base: 12000, x: 1, y: -5, req: ['shine', 'pipes'], keep: true,
   desc: 'Open the clinic to the public. Paid volunteers, a nice waiting room, biscuits. Things will never be the same!' });
+// the garden, the helper, and lucky finds
+node({ id: 'garden', name: ['Flower beds', 'Flower beds', 'Plots'], stat: 'beds', add: 2, base: 25, x: -2, y: -1, req: ['speed'],
+  desc: ['Two flower beds out front. Plant something, come back later, pick a whole bunch. They grow while you\'re away too!', 'Two flower beds out front. They grow while you\'re away.', 'Two plots out front. Things come up in them.'] });
+node({ id: 'beds', name: ['More beds', 'More beds', 'More plots'], stat: 'beds', add: 1, base: 70, g: 2.1, max: 4, x: -3, y: -2, req: ['garden'], desc: 'One more bed out front.' });
+node({ id: 'grow', name: ['Plant food', 'Plant food', 'Rich soil'], stat: 'grow', mul: 1.3, base: 45, g: 1.7, max: 12, x: -3, y: -1, req: ['garden'],
+  desc: ['Beds grow 30% faster.', 'Beds grow 30% faster.', 'The soil is very rich here now. 30% faster.'] });
+node({ id: 'bunch', name: ['Big bunches', 'Big bunches', 'Thick roots'], stat: 'bunch', add: 1, base: 160, g: 2.2, max: 5, x: -4, y: -3, req: ['beds'], desc: 'Each bed gives one more thing when you pick it.' });
+node({ id: 'lucky', name: ['Lucky clover', 'Lucky clover', 'Glint'], stat: 'gold', mul: 1.45, base: 55, g: 1.9, max: 8, x: -3, y: -4, req: ['respawn'],
+  desc: ['Golden things turn up 45% more often. Each is worth eight times as much!', 'Golden things turn up 45% more often. Worth eight times as much.', 'Some things still shine. 45% more often.'] });
+node({ id: 'helper', name: ['Wind-up helper', 'Wind-up helper', 'It keeps going'], stat: 'helper', add: 1, base: 260, x: -1, y: -4, req: ['box'],
+  desc: ['A little tin helper toddles round town picking things up and pops them in the donation box. Even while you\'re away!', 'Your tin helper picks things up and fills the donation box.', 'You never wound it this tight. It doesn\'t stop.'] });
+node({ id: 'springs', name: ['Tighter springs', 'Tighter springs', 'Tighter'], stat: 'helpSpeed', mul: 1.3, base: 380, g: 1.8, max: 8, x: -2, y: -4, req: ['helper'], desc: 'Your helper walks 30% faster and carries one more thing.' });
 
 // ---- the second wing: joy (people)
 const jo = (o) => node({ cur: 'joy', act: 2, ...o });
@@ -42,8 +54,8 @@ jo({ id: 'calm', name: ['Soft slippers', 'Soft slippers', 'Short leash'], stat: 
 jo({ id: 'invite', name: 'Friendly chat', stat: 'invite', add: 1, base: 30, x: 4, y: -2, req: ['straps'], desc: 'Invite people you meet in town. They\'ll follow you back.' });
 jo({ id: 'nerve', name: ['Good reputation', 'Good reputation', 'Nobody talks'], stat: 'fearCap', add: 10, base: 20, g: 1.8, max: 10, x: 5, y: -2, req: ['checkin'], desc: ['People take longer to get nervous about the clinic.', 'People take longer to get nervous about the clinic.', 'The town takes longer to notice.'] });
 jo({ id: 'waiting', name: 'More chairs in reception', stat: 'waiting', add: 2, base: 40, g: 2.2, max: 3, x: 6, y: -2, req: ['tea'], desc: 'Two more seats in the waiting room.' });
-jo({ id: 'smile', name: ['Big smiles', 'Big smiles', 'Fixed smiles'], stat: 'joyMult', mul: 2, base: 800, g: 3.5, max: 8, x: 5, y: -3, req: ['nerve'], desc: 'Joy is worth double.' });
-jo({ id: 'deep', name: 'Deep extraction', stat: 'deep', add: 1, base: 2500, x: 5, y: -4, req: ['smile'], keep: true,
+jo({ id: 'smile', name: ['Big smiles', 'Big smiles', 'Fixed smiles'], stat: 'joyMult', mul: 2, base: 500, g: 3.2, max: 8, x: 5, y: -3, req: ['nerve'], desc: 'Joy is worth double.' });
+jo({ id: 'deep', name: 'Deep extraction', stat: 'deep', add: 1, base: 1500, x: 5, y: -4, req: ['smile'], keep: true,
   desc: ['Go all the way.', 'Go all the way down, past the joy, to the part that makes them them.', 'Go all the way.'] });
 
 // ---- the third wing: souls
@@ -54,7 +66,7 @@ so({ id: 'sack', name: 'Big sack', stat: 'sack', add: 1, base: 5, g: 2.5, max: 3
 so({ id: 'locks', name: 'Locks', stat: 'locks', add: 1, base: 12, x: 9, y: -1, req: ['soulYield'], desc: 'The front door is locked now. Anyone who runs has to fight it first.' });
 so({ id: 'lure', name: 'Porch light', stat: 'lure', mul: 1.5, base: 20, g: 1.8, max: 8, x: 10, y: -1, req: ['soulYield'], desc: 'They come to the light. 50% more arrivals.' });
 so({ id: 'quiet', name: 'Lullaby', stat: 'hunt', mul: 0.88, base: 30, g: 1.8, max: 8, x: 8, y: -2, req: ['sack'], desc: 'It moves 12% slower.' });
-so({ id: 'final', name: 'The last subject', stat: 'final', add: 1, base: 6000, x: 9, y: -3, req: ['locks', 'quiet', 'lure'], desc: 'There is one person in this town you haven\'t tried yet.' });
+so({ id: 'final', name: 'The last subject', stat: 'final', add: 1, base: 3500, x: 9, y: -3, req: ['locks', 'quiet', 'lure'], desc: 'There is one person in this town you haven\'t tried yet.' });
 
 // ---- findings: kept when the clinic moves town
 const fi = (o) => node({ cur: 'findings', keep: true, ...o });
@@ -71,19 +83,25 @@ export const NODE = Object.fromEntries(N.map((n) => [n.id, n]));
 export const pick = (v, act) => (Array.isArray(v) ? v[Math.min(v.length, act) - 1] : v);
 
 export const BASE = {
-  speed: 1, bag: 2, spMult: 1, machines: 1, walk: 1, spawn: 1, tank: 4, hopper: 1, self: 0, reach: 1.6, respawn: 1, box: 0,
+  speed: 1, bag: 3, spMult: 1, machines: 1, walk: 1, spawn: 1, tank: 4, hopper: 1, self: 0, reach: 1.6, respawn: 1, box: 0,
   chute: 0, pipes: 0, selfMult: 1, study: 0, ads: 1, joyMult: 1, escape: 1, checkin: 0, tea: 1, flee: 1, invite: 0, fearCap: 24,
   waiting: 4, deep: 0, furnace: 0, soulMult: 1, sack: 1, locks: 0, lure: 1, hunt: 1, final: 0, allMult: 1, boxMult: 1, findMult: 1,
+  beds: 0, grow: 1, bunch: 3, gold: 0.03, helper: 0, helpSpeed: 1,
 };
+export const MAX_BEDS = 6;
+export const GROW_TIME = 50; // seconds for a bed to come up, before plant food
 
 // things you can put in a chair. sp/joy/soul: what one gives. t: seconds it takes.
 export const ITEMS = {
-  flower: { name: 'flower', sp: 1, t: 4 },
-  toy: { name: 'teddy', sp: 3, t: 6 },
-  shroom: { name: 'glowcap', sp: 8, t: 8 },
-  musicbox: { name: 'music box', sp: 40, t: 14 },
-  person: { name: 'volunteer', sp: 40, joy: 2, t: 20 },
-  deep: { name: 'person', sp: 60, joy: 4, soul: 2, t: 28 },
+  flower: { name: 'flower', sp: 2, t: 3 },
+  toy: { name: 'teddy', sp: 6, t: 5 },
+  shroom: { name: 'glowcap', sp: 15, t: 7 },
+  musicbox: { name: 'music box', sp: 80, t: 12 },
+  gflower: { name: 'golden flower', sp: 16, t: 3, gold: 1 },
+  gtoy: { name: 'golden teddy', sp: 48, t: 5, gold: 1 },
+  gshroom: { name: 'golden glowcap', sp: 120, t: 7, gold: 1 },
+  person: { name: 'volunteer', sp: 60, joy: 3, t: 16 },
+  deep: { name: 'person', sp: 90, joy: 5, soul: 3, t: 22 },
 };
 export const CUR = { sparkle: 'sparkle', joy: 'joy', soul: 'souls', findings: 'findings' };
 export const TOWNS = ['Puddingham', 'Little Hollow', 'Greywater', 'Saltmarsh'];

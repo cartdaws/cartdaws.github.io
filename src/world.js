@@ -111,7 +111,15 @@ export function posterTex(lines, face = 'smile', bg = '#fff6e8', fg = '#e0607a')
 }
 
 // ------------------------------------------------ the things lying about (each is one cheap mesh)
+const goldM = toon(0xffc828, { emissive: 0x6a4200 });
 export function itemModel(kind, r = rnd) {
+  // golden things: the same thing, gilded, with a warm glow round it
+  if (kind.length > 1 && kind[0] === 'g' && ['gflower', 'gtoy', 'gshroom'].includes(kind)) {
+    const g = itemModel(kind.slice(1), r);
+    g.traverse((o) => { if (!o.isMesh) return; o.material = o.material.blending === THREE.AdditiveBlending ? glow(0xffd040, 0.12) : goldM; });
+    g.userData.kind = kind;
+    return g;
+  }
   const P = new Parts(), g = new THREE.Group();
   if (kind === 'flower') {
     const col = [0xff8ab0, 0xffd860, 0xb8a0ff, 0xffffff, 0xff9a6a][Math.floor(r() * 5)];
@@ -179,7 +187,7 @@ export class World {
     this.held = new THREE.Group(); this.heldScene.add(this.held); this.heldSig = '';
     this.resize();
   }
-  resize() { const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight; this.renderer.setSize(w, h, false); this.camera.aspect = this.heldCam.aspect = w / h; this.camera.fov = w / h < 0.8 ? 82 : 72; this.camera.updateProjectionMatrix(); this.heldCam.updateProjectionMatrix(); }
+  resize() { const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight; this.renderer.setSize(w, h, false); this.camera.aspect = this.heldCam.aspect = w / h; this.baseFov = this.camera.fov = w / h < 0.8 ? 82 : 72; this.camera.updateProjectionMatrix(); this.heldCam.updateProjectionMatrix(); }
 
   // build (or rebuild, after moving town) everything
   build(town = 0) {
@@ -206,6 +214,7 @@ export class World {
     this.buildClinic();
     this.buildTown();
     this.buildFx();
+    this.buildAnim();
     this.buildGrid();
   }
 
@@ -435,6 +444,7 @@ export class World {
     mergeStatic(db);
     this.boxPile = keep(new THREE.Group()); this.boxPile.position.y = 0.75; db.add(this.boxPile);
     this.pickable(db, { type: 'donation' }); this.solid(1.5, 0.75, 2.2, 1.35);
+    this.buildBeds(); this.buildHelper();
   }
 
   buildTreatment(g, S) {
@@ -649,6 +659,16 @@ export class World {
         }
       }
       this.bloomTulips = tp.mesh(this.bloomMat); this.bloomTulips.position.y = 0; bd.add(this.bloomTulips);
+      // paper windmills, turning in the breeze
+      this.pinwheels = [];
+      for (const [px, pz, h, cols] of [[-0.45, -0.3, 1.0, [0xff8ab0, 0xffd860, 0x8ac0ff, 0xb8f0a0]], [0.5, 0.15, 0.85, [0xffd860, 0xe0607a, 0xffffff, 0xb070e0]]]) {
+        add(bd, cyl(0.012, 0.012, h, 5), M.white, px, 0.28 + h / 2, pz);
+        const pw = new THREE.Group(); pw.position.set(px, 0.28 + h, pz + 0.03); bd.add(pw);
+        const P = new Parts();
+        for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2, tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, Math.cos(a) * 0.15, Math.sin(a) * 0.15, 0.02, Math.cos(a + 0.9) * 0.1, Math.sin(a + 0.9) * 0.1, 0], 3)); tri.computeVertexNormals(); P.add(tri, cols[k], 0, 0, 0); }
+        P.add(sph(0.018, 6, 5), 0xffffff, 0, 0, 0.02);
+        pw.add(P.mesh(toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }))); this.pinwheels.push(pw);
+      }
       this.solid(-20.2, 1.0, -17.8, 3.6);
       this.drawBloomSign(this.townName || '');
       this.bloom = bd;
@@ -893,6 +913,232 @@ export class World {
     }
   }
 
+  // ------------------------------------------------ little animations: things popping in, flying about, smoke
+  buildAnim() {
+    this.anims = []; this.flying = []; this.hp = 0; this.hv = 0; this.sprint = false;
+    const N = this.smN = 72;
+    this.smPos = new Float32Array(N * 3).fill(-50); this.smSize = new Float32Array(N); this.smA = new Float32Array(N);
+    this.smLife = new Float32Array(N); this.smMax = new Float32Array(N); this.smVel = new Float32Array(N * 3); this.smNext = 0; this.smT = 0;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.smPos, 3)); g.setAttribute('size', new THREE.BufferAttribute(this.smSize, 1)); g.setAttribute('alpha', new THREE.BufferAttribute(this.smA, 1));
+    this.smMat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: softDot }, color: { value: new THREE.Color(0xf6f2ee) }, px: { value: 400 } },
+      vertexShader: 'attribute float size; attribute float alpha; varying float vA; uniform float px; void main(){ vA = alpha; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * px / max(0.1, -mv.z); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform sampler2D map; uniform vec3 color; varying float vA; void main(){ float a = texture2D(map, gl_PointCoord).a * vA; if (a < 0.01) discard; gl_FragColor = vec4(color, a); }',
+      transparent: true, depthWrite: false,
+    });
+    this.smoke = new THREE.Points(g, this.smMat); this.smoke.frustumCulled = false; this.scene.add(this.smoke);
+  }
+  // something appears with a bounce (and a puff of sparkles)
+  popIn(o, delay = 0, sparkle = true) {
+    if (!o) return;
+    if (!o.userData.base) o.userData.base = o.scale.clone();
+    o.scale.setScalar(0.001);
+    this.anims = this.anims.filter((a) => a.o !== o);
+    this.anims.push({ o, t: -delay, dur: 0.65, type: 'pop' });
+    if (sparkle) { const v = new THREE.Vector3(); o.getWorldPosition(v); setTimeout(() => this.burst(v.x, v.y + 0.6, v.z, 0xffe080, 18, 2.2), delay * 1000); }
+  }
+  // a quick squash and stretch, for something that just had something done to it
+  squash(o, amt = 0.18) {
+    if (!o) return;
+    if (!o.userData.base) o.userData.base = o.scale.clone();
+    this.anims = this.anims.filter((a) => a.o !== o);
+    this.anims.push({ o, t: 0, dur: 0.45, type: 'squash', amt });
+  }
+  // a thing flies along an arc, from a place (or your hand) to a place (or your hand)
+  handPos(v) { const c = this.camera; v.set(0.26, -0.34, -0.6).applyQuaternion(c.quaternion).add(c.position); return v; }
+  fly(m, from, to, dur = 0.4, done = null, s1 = 0.35, delay = 0) {
+    if (typeof m === 'string') { m = itemModel(m); m.scale.setScalar(0.6); }
+    if (!m.parent) this.scene.add(m);
+    const f = new THREE.Vector3(), tt = new THREE.Vector3();
+    if (from === 'hand') this.handPos(f); else f.copy(from);
+    if (delay > 0) m.visible = false;
+    this.flying.push({ m, from: f, fromHand: from === 'hand', to, toV: tt, t: -delay, dur, done, s0: m.scale.x, s1: m.scale.x * s1, spin: (Math.random() - 0.5) * 8 });
+  }
+  // your basket bounces when something lands in it
+  kick(v = 1) { this.hv -= v * 3.2; }
+  // smoke from the chimneys of houses with someone home
+  puff(x, y, z, big = 1) {
+    const i = this.smNext = (this.smNext + 1) % this.smN, j = i * 3;
+    this.smPos[j] = x + (Math.random() - 0.5) * 0.15; this.smPos[j + 1] = y; this.smPos[j + 2] = z + (Math.random() - 0.5) * 0.15;
+    this.smVel[j] = 0.18 + Math.random() * 0.1; this.smVel[j + 1] = 0.45 + Math.random() * 0.2; this.smVel[j + 2] = 0.06;
+    this.smLife[i] = this.smMax[i] = 4.5 + Math.random() * 1.5; this.smSize[i] = 0.35 * big;
+  }
+  updateAnim(dt) {
+    const t = this.time;
+    for (let i = this.anims.length - 1; i >= 0; i--) {
+      const a = this.anims[i]; a.t += dt;
+      const u = Math.max(0, Math.min(1, a.t / a.dur)), b = a.o.userData.base;
+      if (a.type === 'pop') { const e = u < 1 ? 1 + 2.7 * (u - 1) ** 3 + 1.7 * (u - 1) ** 2 : 1; a.o.scale.set(b.x * Math.max(0.001, e), b.y * Math.max(0.001, e), b.z * Math.max(0.001, e)); }
+      else if (a.type === 'squash') { const w = Math.sin(u * Math.PI * 2.5) * (1 - u) * a.amt; a.o.scale.set(b.x * (1 + w * 0.6), b.y * (1 - w), b.z * (1 + w * 0.6)); }
+      if (u >= 1) { a.o.scale.copy(b); this.anims.splice(i, 1); }
+    }
+    for (let i = this.flying.length - 1; i >= 0; i--) {
+      const f = this.flying[i]; f.t += dt;
+      if (f.t < 0) { if (f.fromHand) this.handPos(f.from); continue; }
+      f.m.visible = true;
+      const u = Math.min(1, f.t / f.dur), e = u * u * (3 - 2 * u);
+      if (f.to === 'hand') this.handPos(f.toV); else f.toV.copy(f.to);
+      f.m.position.lerpVectors(f.from, f.toV, e); f.m.position.y += Math.sin(u * Math.PI) * 0.45 * Math.min(1, f.from.distanceTo(f.toV));
+      f.m.rotation.y += f.spin * dt; f.m.scale.setScalar(f.s0 + (f.s1 - f.s0) * e);
+      if (u >= 1) { f.m.parent?.remove(f.m); f.m.traverse((o) => o.geometry?.dispose()); this.flying.splice(i, 1); f.done?.(); }
+    }
+    // the basket on a spring
+    this.hv += (-this.hp * 90 - this.hv * 11) * dt; this.hp += this.hv * dt;
+    // chimney smoke
+    if ((this.smT -= dt) <= 0) {
+      this.smT = 0.3;
+      for (const H of this.houses || []) if (H.home > 0 || this.act === 1) this.puff(H.x + 1.8, 5.45, H.z + 0.8, this.act >= 3 ? 1.3 : 1);
+    }
+    this.smMat.uniforms.color.value.set(this.act >= 3 ? 0x6a605c : this.night ? 0x8a90a0 : 0xf6f2ee);
+    for (let i = 0; i < this.smN; i++) {
+      if (this.smLife[i] <= 0) { this.smA[i] = 0; continue; }
+      this.smLife[i] -= dt; const j = i * 3, u = 1 - this.smLife[i] / this.smMax[i];
+      this.smPos[j] += this.smVel[j] * dt; this.smPos[j + 1] += this.smVel[j + 1] * dt; this.smPos[j + 2] += this.smVel[j + 2] * dt;
+      this.smSize[i] += dt * 0.32; this.smA[i] = Math.min(1, u * 6) * (1 - u) * 0.55;
+    }
+    const ga = this.smoke.geometry.attributes; ga.position.needsUpdate = ga.size.needsUpdate = ga.alpha.needsUpdate = true;
+    this.smMat.uniforms.px.value = this.renderer.getPixelRatio() * (this.canvas.clientHeight || innerHeight) / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+    this.updateBeds(dt);
+    for (const pw of this.pinwheels || []) pw.rotation.z -= dt * (3 + Math.sin(t * 0.4) * 2.2 + Math.sin(t * 1.7) * 0.8);
+    // a wider view while you hurry
+    const fov = this.baseFov + (this.sprint ? 5 : 0);
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 6); this.camera.updateProjectionMatrix(); }
+  }
+
+  // ------------------------------------------------ flower beds out front (they appear when bought)
+  buildBeds() {
+    this.beds = [];
+    const spots = [[-3.75, 3.3], [3.75, 3.3], [-5.45, 3.3], [5.45, 3.3], [-7.15, 3.3], [7.15, 3.3]];
+    const woodM = toon(0xc8885a, { map: grain }), trim = toon(0xf6eedc);
+    spots.forEach(([x, z], i) => {
+      const g = keep(new THREE.Group()); g.position.set(x, this.groundY(x, z), z); this.scene.add(g);
+      const base = new THREE.Group(); g.add(base);
+      add(base, rbox(1.3, 0.3, 0.72, 0.05), woodM, 0, 0.15, 0);
+      for (const s of [-1, 1]) { add(base, rbox(1.38, 0.06, 0.08, 0.02), trim, 0, 0.31, s * 0.35); add(base, rbox(0.08, 0.06, 0.78, 0.02), trim, s * 0.65, 0.31, 0); }
+      add(base, box(1.22, 0.03, 0.62), M.soil, 0, 0.3, 0);
+      for (let k = 0; k < 9; k++) add(base, sph(0.05, 6, 4), toon(0x4a3224), -0.52 + k * 0.13, 0.315, ((k * 7) % 3 - 1) * 0.16).scale.y = 0.35;
+      // a little seed-packet sign on a stick
+      add(base, cyl(0.012, 0.012, 0.42, 5), M.woodD, 0.56, 0.42, 0.3);
+      const sg = canvasTex(64, 80, (c, w, h) => { c.fillStyle = '#fff6e8'; c.fillRect(0, 0, w, h); c.fillStyle = ['#ff8ab0', '#ffd860', '#b8a0ff'][i % 3]; c.beginPath(); c.arc(32, 34, 18, 0, 7); c.fill(); c.fillStyle = '#ffc040'; c.beginPath(); c.arc(32, 34, 7, 0, 7); c.fill(); c.fillStyle = '#5a9a5a'; c.fillRect(30, 52, 4, 20); });
+      add(base, box(0.13, 0.16, 0.01), toon(0xffffff, { map: sg }), 0.56, 0.66, 0.31);
+      mergeStatic(base);
+      const crop = keep(new THREE.Group()); crop.position.y = 0.31; g.add(crop);
+      const mat = toon(0xffffff, { vertexColors: true });
+      g.visible = false;
+      this.pickable(g, { type: 'bed', i });
+      this.beds.push({ g, crop, x, z, mat, kind: '', p: -1, solid: false, ripeT: 0 });
+    });
+  }
+  // show the first n beds; bed i holds {k, p} (a crop and how grown it is) or nothing
+  setBeds(n, list, pop = false) {
+    let grid = false;
+    this.beds.forEach((B, i) => {
+      const on = i < n;
+      if (on && !B.g.visible && pop) this.popIn(B.g, i * 0.08);
+      B.g.visible = on;
+      if (on && !B.solid) { B.solid = true; this.solid(B.x - 0.65, B.z - 0.36, B.x + 0.65, B.z + 0.36); grid = true; }
+      this.setCrop(B, on ? list[i] : null);
+    });
+    if (grid) { this.buildGrid(); this.fields = {}; }
+  }
+  setCrop(B, b) {
+    const kind = b ? b.k : '';
+    if (kind !== B.kind) {
+      while (B.crop.children.length) { const o = B.crop.children[0]; B.crop.remove(o); o.traverse((q) => q.geometry?.dispose()); }
+      B.kind = kind; B.slots = [];
+      if (kind) for (let k = 0; k < 5; k++) {
+        const s = new THREE.Group(); s.position.set(-0.44 + k * 0.22, 0, (k % 2 - 0.5) * 0.22); B.crop.add(s);
+        const sp = new Parts(); for (const a of [-0.6, 0.6]) sp.add(sph(0.05, 6, 4), 0x6abf5a, Math.sin(a) * 0.04, 0.05, 0, 0, 0, a, 0.5, 1, 0.3);
+        sp.add(cyl(0.006, 0.008, 0.06, 4), 0x5a9a5a, 0, 0.03, 0);
+        const sprout = sp.mesh(); s.add(sprout);
+        const it = itemModel(kind, () => ((k * 37 + B.x * 13) % 100 + 100) % 100 / 100); it.rotation.y = k * 1.3;
+        it.traverse((o) => { if (o.isMesh && o.material.blending !== THREE.AdditiveBlending && !kind.startsWith('g')) o.material = B.mat; });
+        s.add(it); B.slots.push({ s, sprout, it });
+      }
+    }
+    B.p = b ? b.p : -1;
+    B.mat.color.set(this.act >= 3 ? 0x8a8480 : this.act === 2 ? 0xe0d4d4 : 0xffffff);
+  }
+  updateBeds(dt) {
+    const t = this.time;
+    for (const B of this.beds || []) {
+      if (!B.g.visible || !B.slots) continue;
+      const p = Math.max(0, B.p), ripe = p >= 1;
+      B.slots.forEach((S, k) => {
+        const sp = Math.min(1, p / 0.25), grow = Math.max(0, Math.min(1, (p - 0.2) / 0.8));
+        S.sprout.scale.setScalar(Math.max(0.001, sp * (1 - grow * 0.9)) * 1.4);
+        const e = grow * grow * (3 - 2 * grow);
+        S.it.scale.setScalar(Math.max(0.001, e * 1.25 * (ripe ? 1 + Math.sin(t * 3 + k) * 0.04 : 1)));
+        S.it.rotation.z = Math.sin(t * 1.4 + k * 1.7) * 0.06 * e;
+      });
+    }
+  }
+
+  // ------------------------------------------------ the wind-up helper: a little tin toy that tidies the town
+  buildHelper() {
+    const g = this.helper = keep(new THREE.Group()); g.visible = false; this.scene.add(g);
+    const bodyM = this.helperM = toon(0x7ac4c0), cream = toon(0xf6eedc), red = toon(0xe0607a), dark = toon(0x2e2a30), brass = M.brass;
+    const rig = new THREE.Group(); g.add(rig); this.hRig = rig;
+    const torso = new THREE.Group(); torso.position.y = 0.2; rig.add(torso); this.hTorso = torso;
+    add(torso, rbox(0.34, 0.32, 0.26, 0.06), bodyM, 0, 0.17, 0);
+    add(torso, cyl(0.07, 0.07, 0.02, 14), cream, 0, 0.19, 0.131).rotation.x = Math.PI / 2;
+    const dial = add(torso, box(0.012, 0.05, 0.005), red, 0, 0.205, 0.143); this.hDial = dial;
+    for (const s of [-1, 1]) add(torso, sph(0.018, 6, 5), toon(0xffd860), s * 0.11, 0.28, 0.13);
+    const head = new THREE.Group(); head.position.y = 0.34; torso.add(head); this.hHead = head;
+    add(head, rbox(0.26, 0.2, 0.22, 0.05), cream, 0, 0.1, 0);
+    this.hEyes = [];
+    const eyeM = toon(0x2e2a30);
+    for (const s of [-1, 1]) { const e = add(head, sph(0.032, 10, 8), eyeM, s * 0.06, 0.11, 0.105); e.scale.z = 0.5; this.hEyes.push(e); add(head, sph(0.009, 5, 4), M.white, s * 0.06 + 0.01, 0.125, 0.122); }
+    for (let k = 0; k < 3; k++) add(head, box(0.012, 0.03, 0.01), dark, -0.025 + k * 0.025, 0.045, 0.11);
+    add(head, cyl(0.008, 0.008, 0.12, 5), M.steelD, 0, 0.26, 0);
+    this.hBall = add(head, sph(0.028, 8, 6), red, 0, 0.33, 0);
+    // a key in its back, which turns
+    const key = new THREE.Group(); key.position.set(0, 0.18, -0.14); torso.add(key); this.hKey = key;
+    add(key, cyl(0.014, 0.014, 0.1, 6), brass, 0, 0, -0.05).rotation.x = Math.PI / 2;
+    for (const s of [-1, 1]) { const l = add(key, new THREE.TorusGeometry(0.04, 0.014, 6, 12), brass, s * 0.045, 0, -0.1); l.rotation.y = Math.PI / 2; l.scale.set(1, 1, 1); }
+    // legs and arms
+    this.hLegs = [-1, 1].map((s) => { const L = new THREE.Group(); L.position.set(s * 0.08, 0.2, 0); rig.add(L); add(L, cyl(0.03, 0.03, 0.14, 8), M.steelD, 0, -0.08, 0); add(L, rbox(0.08, 0.05, 0.13, 0.02), red, 0, -0.17, 0.02); return L; });
+    this.hArms = [-1, 1].map((s) => { const A = new THREE.Group(); A.position.set(s * 0.19, 0.29, 0); torso.add(A); add(A, cyl(0.022, 0.022, 0.16, 6), M.steelD, 0, -0.08, 0.02).rotation.x = 0.6; add(A, sph(0.035, 8, 6), red, 0, -0.14, 0.1); return A; });
+    // a little basket held out in front, for what it has found
+    const bk = new THREE.Group(); bk.position.set(0, 0.1, 0.2); torso.add(bk); this.hBasket = bk;
+    add(bk, cyl(0.11, 0.08, 0.08, 12, true), toon(0xd8a868, { side: THREE.DoubleSide }), 0, 0, 0);
+    add(bk, cyl(0.08, 0.08, 0.01, 12), toon(0xc8985a), 0, -0.04, 0);
+    this.hLoad = new THREE.Group(); bk.add(this.hLoad);
+    const sh = add(g, new THREE.PlaneGeometry(0.6, 0.6), shadowMat, 0, 0.02, 0); sh.rotation.x = -Math.PI / 2;
+    this.pickable(g, { type: 'helper' });
+    this.hWalk = 0; this.hSpin = 0; this.hLoadSig = '';
+  }
+  // place and animate the helper; h = {x, z, yaw, speed, carry, boost, hop}
+  drawHelper(h, dt) {
+    const g = this.helper; if (!g) return;
+    g.visible = !!h; if (!h) return;
+    const y = this.groundY(h.x, h.z);
+    g.position.set(h.x, y, h.z); g.rotation.y = h.yaw;
+    const mv = Math.min(1, h.speed / 1.2);
+    this.hWalk += dt * (4 + h.speed * 9);
+    const w = Math.sin(this.hWalk);
+    this.hLegs[0].rotation.x = w * 0.6 * mv; this.hLegs[1].rotation.x = -w * 0.6 * mv;
+    this.hArms[0].rotation.x = -w * 0.35 * mv; this.hArms[1].rotation.x = w * 0.35 * mv;
+    this.hRig.position.y = Math.abs(Math.cos(this.hWalk)) * 0.025 * mv + (h.hop || 0);
+    this.hRig.rotation.z = w * 0.07 * mv;
+    this.hTorso.rotation.x = mv * 0.08;
+    this.hHead.rotation.y = Math.sin(this.time * 0.9) * 0.35 * (1 - mv); this.hHead.rotation.z = Math.sin(this.time * 1.3) * 0.05;
+    this.hSpin += dt * (2 + mv * 5 + (h.boost > 0 ? 18 : 0)); this.hKey.rotation.z = this.hSpin;
+    this.hDial.rotation.z = this.hSpin * 0.3;
+    this.hBall.position.x = Math.sin(this.time * 6) * 0.01 * (0.4 + mv);
+    const grim = this.act >= 3;
+    this.helperM.color.set(grim ? 0x7a6a62 : 0x7ac4c0);
+    for (const e of this.hEyes) e.material.color.set(grim ? 0xa01020 : 0x2e2a30);
+    const sig = h.carry.join(',');
+    if (sig !== this.hLoadSig) {
+      this.hLoadSig = sig;
+      while (this.hLoad.children.length) this.hLoad.remove(this.hLoad.children[0]);
+      h.carry.slice(0, 6).forEach((k, i) => { const m = itemModel(k, () => ((i * 41 + 7) % 100) / 100); m.scale.setScalar(0.45); m.position.set(Math.cos(i * 2.4) * 0.04 * (i ? 1 : 0), -0.03 + Math.floor(i / 3) * 0.04, Math.sin(i * 2.4) * 0.04 * (i ? 1 : 0)); this.hLoad.add(m); });
+    }
+  }
+  helperHand(v) { this.hBasket.getWorldPosition(v); return v; }
+
   // ------------------------------------------------ the walking grid
   buildGrid() {
     this.grid = new Uint8Array(GW * GH);
@@ -959,7 +1205,7 @@ export class World {
 
   // ------------------------------------------------ things to pick up
   spawnItem(kind) {
-    const zs = this.zones[kind];
+    const zs = this.zones[kind] || this.zones[kind.slice(1)];
     for (let t = 0; t < 14; t++) {
       const [x0, z0, x1, z1] = zs[Math.floor(rnd() * zs.length)], x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0);
       if (!this.free(x, z, 0.35) || this.inside(x, z) || (x > -8.6 && x < 8.6 && z > -16.6 && z < 1.6) || this.items.some((it) => Math.hypot(it.x - x, it.z - z) < 0.8)) continue;
@@ -971,7 +1217,10 @@ export class World {
   collectNear(r, max) {
     const p = this.player, out = [];
     for (const it of this.items) { if (out.length >= max) break; if (Math.hypot(it.x - p.x, it.z - p.z) < r) out.push(it); }
-    for (const it of out) { this.townG.remove(it.m); it.m.traverse((o) => o.geometry?.dispose()); this.items.splice(this.items.indexOf(it), 1); this.burst(it.x, it.y + 0.3, it.z, it.kind === 'shroom' ? 0x9fe8ff : 0xffe080, 10, 1.6); }
+    for (const it of out) {
+      this.items.splice(this.items.indexOf(it), 1); this.burst(it.x, it.y + 0.3, it.z, it.kind === 'shroom' ? 0x9fe8ff : it.kind.startsWith('g') ? 0xffd040 : 0xffe080, 10, 1.6);
+      this.fly(it.m, it.m.position.clone(), 'hand', 0.32, () => this.kick(0.6));
+    }
     return out;
   }
 
@@ -1052,7 +1301,8 @@ export class World {
     this.camera.rotation.set(p.pitch, p.yaw, this.camera.rotation.z * 0.85);
     this.sky.position.copy(this.camera.position);
     let gi = 0;
-    for (const it of this.items) { if (gi >= 80) break; const tw = Math.sin(t * 3 + it.ph); this.gPos[gi * 3] = it.x; this.gPos[gi * 3 + 1] = it.y + 0.5 + tw * 0.05; this.gPos[gi * 3 + 2] = it.z; gi++; if (it.kind === 'flower') it.m.rotation.z = Math.sin(t * 1.5 + it.ph) * 0.05; }
+    for (const it of this.items) { if (gi >= 80) break; const tw = Math.sin(t * 3 + it.ph); this.gPos[gi * 3] = it.x; this.gPos[gi * 3 + 1] = it.y + 0.5 + tw * 0.05; this.gPos[gi * 3 + 2] = it.z; gi++; if (it.kind === 'flower' || it.kind === 'gflower') it.m.rotation.z = Math.sin(t * 1.5 + it.ph) * 0.05; if (it.kind[0] === 'g') { it.m.rotation.y += 0.016; it.m.position.y = it.y + 0.04 + Math.sin(t * 2.4 + it.ph) * 0.04; } }
+    for (const B of this.beds || []) { if (gi >= 80) break; if (B.g.visible && B.p >= 1) { const k = Math.floor(t * 0.7 + B.x) % 5; this.gPos[gi * 3] = B.x - 0.44 + k * 0.22; this.gPos[gi * 3 + 1] = B.g.position.y + 0.75 + Math.sin(t * 3 + B.x) * 0.05; this.gPos[gi * 3 + 2] = B.z; gi++; } }
     this.glints.geometry.setDrawRange(0, gi); this.glints.geometry.attributes.position.needsUpdate = true;
     this.glints.material.size = 0.24 + Math.sin(t * 4) * 0.05;
     for (const sw of this.swings) {
@@ -1083,7 +1333,9 @@ export class World {
     if (!near) for (const a of this.agents) if (Math.hypot(a.x, a.z) < 2.2 && !(this.doorLocked && a.fleeing)) { near = true; break; }
     for (const d of this.doors) { d.open += ((near ? 1 : 0) - d.open) * Math.min(1, dt * 5); d.g.position.x = d.s * (0.5 + d.open * 0.95); }
     if ((this.tvT = (this.tvT || 0) - dt) <= 0) { this.tvT = 0.1; this.drawTv(); }
-    this.held.position.set(Math.sin(p.bob * 0.5) * 0.012, Math.abs(Math.cos(p.bob * 0.5)) * -0.012, 0);
+    this.updateAnim(dt);
+    this.held.position.set(Math.sin(p.bob * 0.5) * 0.014, Math.abs(Math.cos(p.bob * 0.5)) * -0.014 + this.hp * 0.05, 0);
+    this.held.rotation.set(this.hp * 0.25, Math.sin(p.bob * 0.5) * 0.02, Math.sin(p.bob * 0.5) * 0.015);
     if (this.bright) { this.hemi.intensity = Math.max(this.hemi.intensity, 1.0); this.scene.fog.near = 400; this.scene.fog.far = 500; }
     if (this.noRender) return;
     this.renderer.clear();

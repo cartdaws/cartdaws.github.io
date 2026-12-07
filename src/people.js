@@ -249,7 +249,7 @@ const set = (o, x = 0, y = 0, z = 0) => o.rotation.set(x, y, z);
 function pose(p, kind, t = 0) {
   const J = p.J;
   if (kind === 'walk' || kind === 'run') {
-    const run = kind === 'run', A = run ? 0.8 : 0.48, K = run ? 1.3 : 0.75;
+    const run = kind === 'run', st = p.stride ?? 1, A = (run ? 0.8 : 0.5) * st, K = (run ? 1.3 : 0.78) * (0.6 + st * 0.4);
     const leg = (L, ph) => {
       const a = Math.sin(ph) * A, sw = Math.cos(ph) < 0, s = Math.max(0, -Math.cos(ph)) * K + (run ? 0.25 : 0.05);
       const f = sw ? -(a + s) * 0.5 : -(a + s);
@@ -258,11 +258,13 @@ function pose(p, kind, t = 0) {
     };
     const d = Math.max(leg(J.L, t), leg(J.R, t + Math.PI));
     J.hips.position.set(0, 0.04 + d, 0);
-    set(J.hips, 0, Math.sin(t) * 0.08, 0);
+    const bob = Math.cos(t * 2);
+    set(J.hips, run ? 0.06 : 0, Math.sin(t) * (run ? 0.14 : 0.1), Math.sin(t) * 0.045);
     const a = Math.sin(t) * A;
-    set(J.LA.up, -a * 0.9, 0, -0.07); set(J.RA.up, a * 0.9, 0, 0.07);
-    set(J.LA.fore, run ? -1.3 : -0.25 - Math.max(0, a) * 0.4); set(J.RA.fore, run ? -1.3 : -0.25 - Math.max(0, -a) * 0.4);
-    set(J.torso, run ? 0.22 : 0.04, -Math.sin(t) * 0.1, 0); set(J.head, run ? -0.12 : -0.03, Math.sin(t) * 0.06, 0);
+    set(J.LA.up, -a * (run ? 1.1 : 0.95), 0, -0.08 - Math.max(0, a) * 0.05); set(J.RA.up, a * (run ? 1.1 : 0.95), 0, 0.08 + Math.max(0, -a) * 0.05);
+    set(J.LA.fore, run ? -1.45 + a * 0.2 : -0.22 - Math.max(0, a) * 0.5); set(J.RA.fore, run ? -1.45 - a * 0.2 : -0.22 - Math.max(0, -a) * 0.5);
+    set(J.torso, (run ? 0.26 : 0.05) + bob * 0.015, -Math.sin(t) * (run ? 0.18 : 0.13), -Math.sin(t) * 0.03);
+    set(J.head, (run ? -0.16 : -0.05) - bob * 0.012, Math.sin(t) * 0.08, Math.sin(t) * 0.02);
   } else if (kind === 'stand') {
     // weight shifts from foot to foot, now and then
     const sh = Math.sin(t * 0.37 + p.seed) * 0.5 + Math.sin(t * 0.13) * 0.5, lean = Math.max(-1, Math.min(1, sh * 2)) * 0.035;
@@ -371,6 +373,7 @@ export class Person {
   build() {
     if (this.model) { this.g.remove(this.model); this.J.mesh.geometry.dispose(); this.J.mesh.skeleton.dispose(); }
     const m = personModel(this.seed, this.look); this.model = m.g; this.J = m.J; this.g.add(this.model);
+    this.blendB = null; this.prevRot = null;
     const p = this.prop; this.prop = null; this.hold(p); this.mouthNow = '';
   }
   get pale() { return this.look !== 'alive'; }
@@ -381,15 +384,23 @@ export class Person {
     if (name === this.prop || !this.J) return;
     if (this.prop && this.J.props[this.prop]) this.J.props[this.prop].scale.setScalar(OFF);
     this.prop = name && this.J.props[name] ? name : null;
-    if (this.prop) this.J.props[this.prop].scale.setScalar(1);
+    if (this.prop) { this.J.props[this.prop].scale.setScalar(0.2); this.propT = 0; }
     this.J.flame.visible = this.prop === 'candle';
   }
   // an arm or head movement, for dur seconds (or until another one starts)
   gesture(name, dur = 2.5) { if (this.gest !== name) { this.gestPrev = this.gest; this.gestT = 0; } this.gest = name; this.gestEnd = dur; }
   say(sec) { this.talkT = sec; }
   place(y = null) {
-    const gy = this.world.groundY(this.x, this.z);
-    this.g.position.set(this.x, y ?? this.y, this.z); this.g.rotation.y = this.yaw;
+    const ty = y ?? this.y;
+    // sitting down or getting up glides the body over, rather than jumping
+    if (this.vx === undefined || Math.hypot(this.x - this.vx, this.z - this.vz) > 2.5) { this.vx = this.x; this.vz = this.z; this.vy = ty; this.vyaw = this.yaw; }
+    if (this.glide > 0) {
+      const k = Math.min(1, (this._dt || 0.016) * 8);
+      this.vx += (this.x - this.vx) * k; this.vz += (this.z - this.vz) * k; this.vy += (ty - this.vy) * k;
+      let d = this.yaw - this.vyaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.vyaw += d * k;
+    } else { this.vx = this.x; this.vz = this.z; this.vy = ty; this.vyaw = this.yaw; }
+    const gy = this.world.groundY(this.vx, this.vz);
+    this.g.position.set(this.vx, this.vy, this.vz); this.g.rotation.y = this.vyaw;
     this.shadow.position.y = gy - this.g.position.y + 0.006;
   }
   remove() { this.world.scene.remove(this.g); this.J.mesh.geometry.dispose(); this.J.mesh.skeleton.dispose(); this.shadow.geometry.dispose(); this.gone = true; }
@@ -444,7 +455,7 @@ export class Person {
   }
   follow(f, dt, speed, ctx) { return this.route(f, dt, speed, ctx); }
   // sit on a seat whose top is at y
-  sitAt(x, z, yaw, y, kind = 'sit') { this.x = x; this.z = z; this.yaw = yaw; this.sitY = y; this.seatDrop = y - this.world.groundY(x, z); this.place(y); this.sitKind = kind; }
+  sitAt(x, z, yaw, y, kind = 'sit') { this.glide = 0.55; this.x = x; this.z = z; this.yaw = yaw; this.sitY = y; this.seatDrop = y - this.world.groundY(x, z); this.place(y); this.sitKind = kind; }
 
   // one task from the plan; true when it's done
   runTask(k, dt, ctx) {
@@ -481,7 +492,7 @@ export class Person {
       }
       case 'swing': {
         const sw = k.sw;
-        if (!k.on) { if (sw.userData.rider && sw.userData.rider !== this.id) return true; k.on = true; sw.userData.rider = this.id; this.hold(null); }
+        if (!k.on) { if (sw.userData.rider && sw.userData.rider !== this.id) return true; k.on = true; sw.userData.rider = this.id; this.hold(null); this.glide = 0.5; }
         sw.userData.amp = Math.min(0.55, (sw.userData.amp || 0.1) + dt * 0.08);
         sw.getWorldPosition(_v); const a = sw.rotation.x;
         this.swingPh = (sw.userData.ph || 0) + 1.2;
@@ -503,7 +514,7 @@ export class Person {
   }
 
   update(dt, ctx) {
-    this.t += dt;
+    this.t += dt; this._dt = dt; this.glide = (this.glide || 0) - dt;
     const w = this.world;
     this.moving = false; this.running = false; this.base = null; this.seated = false; this.bumped = false;
     switch (this.state) {
@@ -542,6 +553,8 @@ export class Person {
     }
     this.fleeing = this.state === 'escape';
     const sitting = this.state === 'seated' || this.state === 'waiting' || this.state === 'body' || this.seated;
+    if (this.wasSitting && !sitting) { this.glide = 0.5; this.y = w.groundY(this.x, this.z); }
+    this.wasSitting = sitting;
     if (!sitting) { const gy = w.groundY(this.x, this.z); this.y += (gy - this.y) * Math.min(1, dt * 12); }
     this.place(sitting ? this.sitY : this.y);
     this.animate(dt);
@@ -556,9 +569,14 @@ export class Person {
     else if (this.state === 'waiting') base = 'sit';
     else if (this.state === 'body') base = 'dead';
     else if (!base) base = this.moving ? (this.running ? 'run' : 'walk') : 'stand';
-    if (base === 'walk' || base === 'run') { this.walkT += dt * Math.max(0.5, this.cur) * (base === 'run' ? 2.6 : 4.2) / J.h; pose(this, base, this.walkT); }
-    else pose(this, base, t);
-    if (this.dead) return;
+    // turning on the spot takes a few little steps
+    let dy = this.yaw - (this.lastYaw ?? this.yaw); dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.lastYaw = this.yaw;
+    this.turnRate = (this.turnRate || 0) * 0.85 + Math.abs(dy) / Math.max(dt, 1e-3) * 0.15;
+    if (base === 'stand' && this.turnRate > 1.4) { base = 'walk'; this.stride = 0.35; this.walkT += dt * 5; }
+    else if (base === 'walk' || base === 'run') { this.stride = Math.max(0.45, Math.min(1.15, this.cur / 1.25)); this.walkT += dt * Math.max(0.6, this.cur) * (base === 'run' ? 2.6 : 4.2) / J.h; }
+    if (base === 'walk' || base === 'run') pose(this, base, this.walkT); else pose(this, base, t);
+    if (base !== this.lastBase) { this.blendT = this.lastBase === 'walk' && base === 'stand' ? 0.3 : 0.5; this.lastBase = base; }
+    if (this.dead) { this.blend(dt); return; }
     // the arms hold whatever they're holding
     let w = 1;
     const T = (o, x, y, z) => { if (x !== null && x !== undefined) o.rotation.x += (x - o.rotation.x) * w; if (y !== null && y !== undefined) o.rotation.y += (y - o.rotation.y) * w; if (z !== null && z !== undefined) o.rotation.z += (z - o.rotation.z) * w; };
@@ -581,9 +599,19 @@ export class Person {
     }
     // drained ones stoop
     if (this.pale && this.state !== 'seated') { J.torso.rotation.x += 0.22; J.head.rotation.x += 0.3; }
+    // things in their hands pop in
+    if (this.prop && this.propT < 1) { this.propT = Math.min(1, (this.propT || 0) + dt * 5); const u = this.propT, e = 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2; J.props[this.prop].scale.setScalar(Math.max(0.2, e)); }
+    // talking: a little nod along with the words
+    if (this.talkT > 0) { J.head.rotation.x += Math.sin(t * 7.3) * 0.035; J.head.rotation.z += Math.sin(t * 3.1) * 0.02; }
     // where they're looking: the eyes first, then the head, and a little of the body
     let want = 0, pitch = 0;
-    const L = this.lookAt;
+    let L = this.lookAt;
+    // with nothing to look at, they glance about now and then
+    if (!L && (base === 'stand' || base === 'sit') && !this.gest) {
+      this.glanceT = (this.glanceT ?? 2 + Math.random() * 4) - dt;
+      if (this.glanceT <= 0) { this.glanceT = 2.5 + Math.random() * 5; this.glance = Math.random() < 0.35 ? 0 : (Math.random() - 0.5) * 1.6; this.glanceP = (Math.random() - 0.6) * 0.3; }
+      if (this.glance) L = { x: this.x + Math.sin(this.yaw + this.glance) * 4, z: this.z + Math.cos(this.yaw + this.glance) * 4, y: this.g.position.y + 1.5 * J.h - (this.glanceP || 0) * 4 };
+    } else this.glance = 0;
     if (L && !(this.gest && ['phone', 'read', 'sob', 'watch', 'bow', 'tie'].includes(this.gest))) {
       const lx = L.x, lz = L.z, ly = L.J ? L.y + 1.5 * L.J.h : L.y ?? 1.5;
       const dx = lx - this.x, dz = lz - this.z, d = Math.hypot(dx, dz);
@@ -597,6 +625,7 @@ export class Person {
     if (this.pale) J.head.rotation.x -= Math.abs(this.lookYaw) * 0.1;
     this.eyeX += (Math.max(-1, Math.min(1, (want - this.lookYaw) * 3)) - this.eyeX) * Math.min(1, dt * 10);
     J.pupils.position.x = this.eyeX * 0.006; J.pupils.position.y = -this.lookPitch * 0.006;
+    this.blend(dt);
     // the face
     this.talkT -= dt;
     const [m0, br] = FACE[this.pale ? (this.face === 'scared' ? 'scared' : 'blank') : this.face] || FACE.happy;
@@ -614,6 +643,21 @@ export class Person {
     if (this.blink < 0) this.blink = (this.pale ? 5 : 2) + Math.random() * 4;
   }
 }
+// every bone eases from where it was towards where this frame wants it: quickly while walking along,
+// slowly for a moment when someone changes what they're doing (sitting down, stopping, getting up)
+Person.prototype.blend = function (dt) {
+  const J = this.J;
+  const B = this.blendB || (this.blendB = [J.hips, J.torso, J.head, J.LA.up, J.LA.fore, J.RA.up, J.RA.fore, J.L.thigh, J.L.shin, J.L.foot, J.R.thigh, J.R.shin, J.R.foot]);
+  const P = this.prevRot;
+  if (!P) { this.prevRot = new Float32Array(B.length * 3 + 1); B.forEach((b, i) => { this.prevRot[i * 3] = b.rotation.x; this.prevRot[i * 3 + 1] = b.rotation.y; this.prevRot[i * 3 + 2] = b.rotation.z; }); this.prevRot[B.length * 3] = J.hips.position.y; return; }
+  this.blendT = (this.blendT || 0) - dt;
+  const k = 1 - Math.exp(-(this.blendT > 0 ? 7 : 38) * dt);
+  for (let i = 0; i < B.length; i++) {
+    const r = B[i].rotation, j = i * 3;
+    r.x = P[j] += (r.x - P[j]) * k; r.y = P[j + 1] += (r.y - P[j + 1]) * k; r.z = P[j + 2] += (r.z - P[j + 2]) * k;
+  }
+  const n = B.length * 3; J.hips.position.y = P[n] += (J.hips.position.y - P[n]) * k;
+};
 export const makePale = (p) => p.makePale();
 export const makeDead = (p) => p.makeDead();
 

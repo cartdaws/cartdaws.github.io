@@ -108,6 +108,11 @@ export class Audio {
   door(d = 5) { if (!this.ctx || d > 18) return; const t = this.at(), v = Math.max(0.1, 1 - d / 18); this.tone(320, t, 0.35, 0.03 * v, 'sawtooth', this.sfx, 1.4); this.noise(t + 0.3, 0.12, 0.12 * v, 500, 1.5, 'bandpass', 0.005); }
   chime() { if (!this.ctx) return; const t = this.at(); this.tone(1046, t, 0.6, 0.05, 'sine'); this.tone(784, t + 0.22, 0.8, 0.05, 'sine'); }
   pour() { if (!this.ctx) return; const t = this.at(); this.noise(t, 0.5, 0.12, 700, 2, 'bandpass', 0.05); this.tone(300, t, 0.4, 0.04, 'sine', this.sfx, 2.2); }
+  coin(k = 0) { if (!this.ctx) return; const t = this.at(), f = 1568 * 2 ** ((k % 5) / 12); this.tone(f, t, 0.08, 0.025, 'sine'); this.tone(f * 1.5, t + 0.04, 0.1, 0.018, 'sine'); }
+  gold() { if (!this.ctx) return; const t = this.at(); [1046, 1318, 1568, 2093].forEach((f, i) => this.tone(f, t + i * 0.07, 0.5, 0.045, 'sine')); this.noise(t, 0.6, 0.03, 6000, 0.8, 'highpass', 0.05); }
+  fanfare() { if (!this.ctx) return; const t = this.at(), a = this.act >= 3; (a ? [262, 247, 233, 220] : [523, 659, 784, 1046]).forEach((f, i) => { this.tone(f, t + i * 0.09, 0.4, 0.06, a ? 'square' : 'triangle'); this.tone(f * 2, t + i * 0.09, 0.25, 0.015, 'sine'); }); }
+  plant() { if (!this.ctx) return; const t = this.at(); this.noise(t, 0.18, 0.12, 600, 1.2, 'bandpass', 0.01); this.tone(520, t + 0.08, 0.15, 0.04, 'sine', this.sfx, 1.5); }
+  windup() { if (!this.ctx) return; const t = this.at(); for (let i = 0; i < 6; i++) this.noise(t + i * 0.07, 0.04, 0.08, 3500, 3, 'bandpass', 0.003); this.tone(700, t + 0.45, 0.25, 0.04, 'sine', this.sfx, 1.6); }
   whirr() { if (!this.ctx) return; const t = this.at(); this.tone(90, t, 0.7, 0.07, 'sawtooth', this.sfx, 2.5); }
   roar() { if (!this.ctx) return; const t = this.at(); this.tone(55, t, 2.5, 0.5, 'sawtooth', this.sfx, 0.5); this.noise(t, 2.5, 0.5, 300, 0.6, 'lowpass', 0.2); }
 }
