@@ -18,7 +18,13 @@ Then open the address Vite prints (http://localhost:5173). Headphones recommende
 
 ## Controls
 
-WASD move, Shift run, C crouch, mouse look, E use or hide, F flashlight, G or right click throw, Esc pause (settings).
+It plays on any device and switches to whichever you touch last.
+
+- **Keyboard and mouse:** WASD move, Shift run, C crouch, mouse look, E use or hide, F flashlight, G or right click throw, Esc pause (settings). If the browser refuses pointer lock (in an embedded frame, say), hold the left button and drag to look.
+- **Touch:** the left thumb moves (push the stick all the way to run), drag on the right half to look, and on-screen buttons for use, light, throw, crouch, run and pause. Best held sideways.
+- **Gamepad:** left stick move, right stick look, A use, B crouch, X throw, Y flashlight, LT or stick click run, Start pause.
+
+Graphics quality (pause menu) is Auto by default: it starts high on computers and medium on phones and tablets, and steps down if the frame rate drops.
 
 - **Clerks** (red uniform, painted smile) hunt by sight and sound. They can't see behind them. The flashlight doubles how far they see you, and so does standing under one of the lights that still work.
 - **The Night Manager** (black suit, from night two) is blind and hunts only by sound. If you hear clicking, stop moving.
@@ -37,6 +43,7 @@ Testing shortcuts: `?quick` (40-second days and nights), `?night` (start just be
 - `src/nav.js`: walkability grids and A* pathfinding with path smoothing
 - `src/models.js`: jointed character rigs (clerk, manager, mannequin) and procedural animation
 - `src/enemies.js`: how clerks, the manager and mannequins behave
+- `src/input.js`: keyboard, mouse, touch and gamepad in one place
 - `src/surface.js`: the surface shader (grime, floor tiles, polish)
 - `src/post.js`: bloom and the horror post-processing pass
 - `src/audio.js`: 3D synthesised sound, reverb, ambience, voices

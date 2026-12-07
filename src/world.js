@@ -12,7 +12,6 @@ import { surfaceMaterial } from './surface.js';
 
 export { CELL, CEIL, INNER, MARGIN };
 const SEED = 20261207;
-const RADIUS = 3; // cells loaded around the player
 
 export function hash(x, z, salt = 0) {
   let h = SEED ^ Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul(salt, 2246822519);
@@ -199,6 +198,7 @@ export class World {
     this.exit = null;
     this.nav = new Nav(this, CELL);
     this.onUnload = null;
+    this.radius = 3; // cells loaded around the player
   }
 
   key(cx, cz) { return cx + ',' + cz; }
@@ -274,10 +274,11 @@ export class World {
 
   update(px, pz, budget = 2) {
     const pcx = Math.round(px / CELL), pcz = Math.round(pz / CELL);
+    const R = this.radius;
     for (const [k, c] of this.chunks)
-      if (Math.abs(c.cx - pcx) > RADIUS + 1 || Math.abs(c.cz - pcz) > RADIUS + 1) this.unload(k);
+      if (Math.abs(c.cx - pcx) > R + 1 || Math.abs(c.cz - pcz) > R + 1) this.unload(k);
     const want = [];
-    for (let dx = -RADIUS; dx <= RADIUS; dx++) for (let dz = -RADIUS; dz <= RADIUS; dz++) {
+    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
       if (!this.chunks.has(this.key(pcx + dx, pcz + dz))) want.push([dx * dx + dz * dz, pcx + dx, pcz + dz]);
     }
     want.sort((a, b) => a[0] - b[0]);

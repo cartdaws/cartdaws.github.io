@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>FLATPACK</title>
 </head>
 <body>
@@ -28,6 +31,7 @@
       <div id="noise">SILENT</div>
     </div>
     <div id="crosshair"></div>
+    <div id="hint"></div>
     <div id="prompt"></div>
     <div id="pa"></div>
     <div id="note" hidden>
@@ -38,26 +42,50 @@
     </div>
   </div>
 
+  <div id="touch">
+    <div class="stick"><div class="knob"></div></div>
+    <div class="tbtns">
+      <button data-btn="run" class="tb run">RUN</button>
+      <button data-btn="crouch" class="tb">CROUCH</button>
+      <button data-btn="throw" class="tb">THROW</button>
+      <button data-btn="flash" class="tb">LIGHT</button>
+      <button data-btn="use" class="tb use">USE</button>
+    </div>
+    <button data-btn="pause" class="tb pausebtn" aria-label="Pause">II</button>
+  </div>
+
+  <div id="rotate"><p>Turn your device sideways<br /><span>The store is wider than it looks.</span></p></div>
+
   <div id="title" class="screen">
     <h1>FLATPACK</h1>
     <p class="tag">You only came in for a lamp.</p>
     <p class="hint">The store has no exit. The staff are helpful while it is open.<br />
       When it closes, hide, keep quiet, keep eating, and never look away from the mannequins. Survive five nights.</p>
-    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight &middot; G or right click throw<br />Headphones recommended.</p>
-    <p class="go">Click to enter the store</p>
+    <p class="controls kb-only">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight &middot; G or right click throw<br />
+      Gamepad: left stick move &middot; right stick look &middot; A use &middot; B crouch &middot; X throw &middot; Y light &middot; LT run<br />Headphones recommended.</p>
+    <p class="controls touch-only">Left thumb moves &middot; drag on the right to look &middot; buttons to use, hide, throw and crouch<br />Headphones recommended.</p>
+    <p class="go"><span class="kb-only">Click</span><span class="touch-only">Tap</span> to enter the store</p>
+    <button id="fs1" class="small">Full screen</button>
     <p id="best"></p>
   </div>
 
   <div id="pause" class="screen" hidden>
     <h2>PAUSED</h2>
     <div class="settings">
-      <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
+      <label>Look sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
       <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
+      <label>Graphics <span><select id="quality">
+        <option value="auto">Auto</option><option value="high">High</option>
+        <option value="medium">Medium</option><option value="low">Low</option>
+      </select> <small id="quality-now"></small></span></label>
     </div>
-    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight &middot; G throw<br />
+    <p class="controls"><span class="kb-only">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight &middot; G throw<br /></span>
       Running is loud. Light carries, and the lights that still work give you away. Clerks can't see behind them.<br />
       Low furniture hides you when you crouch. Mannequins only move when nothing is looking at them.</p>
-    <button id="resume" class="go">Keep shopping</button>
+    <div class="buttons">
+      <button id="resume" class="go">Keep shopping</button>
+      <button id="fs2" class="go">Full screen</button>
+    </div>
   </div>
 
   <div id="death" class="screen" hidden>
@@ -67,14 +95,14 @@
       <button id="retry" class="go">Try this day again</button>
       <button id="newgame" class="go">New game</button>
     </div>
-    <p class="controls">R to retry</p>
+    <p class="controls kb-only">R to retry</p>
   </div>
 
   <div id="win" class="screen" hidden>
     <h2>YOU FOUND THE WAY OUT</h2>
     <p class="tag">Thank you for shopping with us. Please come again.</p>
     <p id="win-sub"></p>
-    <p class="go">Click to go back in</p>
+    <p class="go"><span class="kb-only">Click</span><span class="touch-only">Tap</span> to go back in</p>
   </div>
 
   <script type="module" src="/src/main.js"></script>

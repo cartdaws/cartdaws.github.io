@@ -58,6 +58,7 @@ export function makePost(renderer, scene, camera) {
   composer.addPass(horror);
   return {
     composer, bloom, horror,
+    setPixelRatio(pr) { composer.setPixelRatio(pr); },
     resize(w, h) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); },
     render(dt, { time, chase, fear, night }) {
       const u = horror.uniforms;

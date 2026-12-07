@@ -3,6 +3,7 @@ import { World, CELL, hash, rng, ITEM_GEO } from './world.js';
 import { Staff, Mannequin } from './enemies.js';
 import { Sound, announce, staffVoice } from './audio.js';
 import { makePost } from './post.js';
+import { Input, isTouchDevice } from './input.js';
 import * as STORY from './story.js';
 import './style.css';
 
@@ -17,8 +18,20 @@ const BATTERY_RATE = 100 / 170;       // a full battery lasts most of a night
 const NOISE = { still: 0, crouch: 2.5, walk: 7, sprint: 18 };
 const MAX_CARRY = 3;
 
+// Storage may be missing or refuse (private mode, sandboxed frames).
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } },
+};
+
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: params.has('shot') });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: params.has('shot'), powerPreference: 'high-performance' });
+} catch (e) {
+  document.getElementById('title').innerHTML = '<h2>NO 3D</h2><p class="hint">This device or browser could not start WebGL, which the game needs. Try another browser, or turn on hardware acceleration.</p>';
+  throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -82,17 +95,59 @@ const ui = Object.fromEntries([
   'title', 'pause', 'death', 'win', 'hud', 'clock', 'day', 'goal', 'hunger', 'stamina', 'battery',
   'prompt', 'pa', 'death-text', 'death-sub', 'win-sub', 'note', 'note-text', 'note-count',
   'notes', 'noise', 'light', 'carry', 'hide-mask', 'best', 'sens', 'vol', 'resume', 'retry', 'newgame', 'flashout',
+  'quality', 'quality-now', 'hint', 'fs1', 'fs2', 'touch',
 ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(id)]));
 
-const settings = { sens: 1, vol: 0.9, ...JSON.parse(localStorage.getItem('flatpack-settings') || '{}') };
+const settings = { sens: 1, vol: 0.9, quality: 'auto', ...store.get('flatpack-settings', {}) };
 ui.sens.value = settings.sens;
 ui.vol.value = settings.vol;
+ui.quality.value = settings.quality;
 sound.setVolume(settings.vol);
-const saveSettings = () => localStorage.setItem('flatpack-settings', JSON.stringify(settings));
+const saveSettings = () => store.set('flatpack-settings', settings);
 ui.sens.addEventListener('input', () => { settings.sens = +ui.sens.value; saveSettings(); });
 ui.vol.addEventListener('input', () => { settings.vol = +ui.vol.value; sound.setVolume(settings.vol); saveSettings(); });
+ui.quality.addEventListener('change', () => {
+  settings.quality = ui.quality.value; saveSettings();
+  applyQuality(settings.quality === 'auto' ? (isTouchDevice() ? 'medium' : 'high') : settings.quality);
+});
 
-const best = Number(localStorage.getItem('flatpack-best') || 0);
+// ---------------------------------------------------------------- quality
+// Three tiers. "Auto" starts high on computers and medium on phones and
+// tablets, then steps down if frames get slow.
+const TIERS = {
+  high: { pr: Math.min(devicePixelRatio, 1.5), shadows: 1024, bloom: true, radius: 3, dust: true },
+  medium: { pr: Math.min(devicePixelRatio, 1), shadows: 512, bloom: true, radius: 3, dust: true },
+  low: { pr: Math.min(devicePixelRatio, 0.75), shadows: 0, bloom: false, radius: 2, dust: false },
+};
+let tier = 'high', Q = TIERS.high;
+function applyQuality(name) {
+  tier = name; Q = TIERS[name];
+  renderer.setPixelRatio(Q.pr);
+  post.setPixelRatio(Q.pr);
+  post.bloom.enabled = Q.bloom;
+  if (Q.shadows && flash.shadow.mapSize.x !== Q.shadows) {
+    flash.shadow.mapSize.set(Q.shadows, Q.shadows);
+    flash.shadow.map?.dispose(); flash.shadow.map = null;
+  }
+  world.radius = Q.radius;
+  dust.visible = Q.dust;
+  ui.qualityNow.textContent = settings.quality === 'auto' ? `(now ${name})` : '';
+}
+const frameTimes = [];
+let slowSince = 0;
+function autoQuality(dt) {
+  if (settings.quality !== 'auto' || mode !== 'play') return;
+  frameTimes.push(dt);
+  if (frameTimes.length < 90) return;
+  const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+  frameTimes.length = 0;
+  if (avg > 0.034) { // slower than ~30 fps
+    if (!slowSince) slowSince = time;
+    if (time - slowSince > 2 && tier !== 'low') { applyQuality(tier === 'high' ? 'medium' : 'low'); slowSince = 0; }
+  } else slowSince = 0;
+}
+
+const best = Number(store.get('flatpack-best', 0));
 if (best > 0) ui.best.textContent = `Your best: ${best} night${best === 1 ? '' : 's'}`;
 
 const player = {
@@ -123,50 +178,82 @@ let checkpoint = null;
 if (params.has('night')) phaseT = DAY_LEN - 3;
 
 // ---------------------------------------------------------------- input
-const keys = new Set();
-addEventListener('keydown', (e) => {
-  keys.add(e.code);
-  if (mode === 'dead' && e.code === 'KeyR') retryDay();
-  if (mode !== 'play') return;
-  if (e.code === 'KeyF') toggleFlash();
-  if (e.code === 'KeyE') interact();
-  if (e.code === 'KeyG') throwItem();
-  if (e.code === 'KeyC' && !player.hidden) player.crouch = !player.crouch;
-});
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('contextmenu', (e) => e.preventDefault());
-addEventListener('mousedown', (e) => { if (mode === 'play' && e.button === 2) throwItem(); });
-
 const canvas = renderer.domElement;
-addEventListener('mousemove', (e) => {
-  if (mode !== 'play' || document.pointerLockElement !== canvas) return;
-  const k = 0.0022 * settings.sens;
-  player.yaw -= e.movementX * k;
-  player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY * k));
-  if (player.hidden) { // peek, but only so far
-    const d = Math.atan2(Math.sin(player.yaw - player.hideYaw), Math.cos(player.yaw - player.hideYaw));
-    player.yaw = player.hideYaw + Math.max(-0.7, Math.min(0.7, d));
-    player.pitch = Math.max(-0.4, Math.min(0.4, player.pitch));
+const input = new Input(canvas, ui.touch);
+input.enabled = true;
+addEventListener('keydown', (e) => { if (mode === 'dead' && e.code === 'KeyR') retryDay(); });
+const keyName = (a) => {
+  const l = input.label(a);
+  return input.device === 'keyboard' ? `[${l}]` : input.device === 'gamepad' ? `(${l})` : l;
+};
+
+// Events from any device. Outside play, "use" confirms whatever screen is up.
+function handleInput(dt) {
+  const inp = input.consume(dt);
+  if (mode === 'play') {
+    const k = settings.sens;
+    player.yaw -= inp.lookX * k;
+    player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - inp.lookY * k));
+    if (player.hidden) { // peek, but only so far
+      const d = Math.atan2(Math.sin(player.yaw - player.hideYaw), Math.cos(player.yaw - player.hideYaw));
+      player.yaw = player.hideYaw + Math.max(-0.7, Math.min(0.7, d));
+      player.pitch = Math.max(-0.4, Math.min(0.4, player.pitch));
+    }
+    for (const e of inp.events) {
+      if (e === 'use') interact();
+      else if (e === 'flash') toggleFlash();
+      else if (e === 'throw') throwItem();
+      else if (e === 'crouch' && !player.hidden) player.crouch = !player.crouch;
+      else if (e === 'pause' || e === 'unlocked') { setMode('pause'); input.releaseLock(); }
+    }
+  } else if (inp.events.includes('use') || inp.events.includes('pause')) {
+    if (mode === 'title') startGame();
+    else if (mode === 'pause') resume();
+    else if (mode === 'dead') retryDay();
   }
-});
+  return inp;
+}
 
-function lock() { canvas.requestPointerLock?.(); }
-document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement !== canvas && mode === 'play') setMode('pause');
-});
-
-ui.title.addEventListener('click', () => {
+function startGame() {
   sound.init();
   setMode('play');
-  lock();
+  input.requestLock();
   sound.chime();
   saveCheckpoint();
   pa('Welcome. The store is open. We hope you find everything you need.');
-});
-ui.resume.addEventListener('click', () => { setMode('play'); lock(); });
+  if (input.device !== 'touch') setTimeout(() => {
+    if (input.lockFailed && mode === 'play') showHint('Hold the left mouse button and drag to look around.');
+  }, 600);
+}
+function resume() { sound.init(); setMode('play'); input.requestLock(); }
+
+let hintTimer = 0, modeSince = 0;
+const settled = () => performance.now() - modeSince > 450; // ignore the click that follows a tap
+function showHint(text) { ui.hint.textContent = text; ui.hint.classList.add('show'); hintTimer = 6; }
+
+// fullscreen, where the browser allows it
+const canFull = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+for (const b of [ui.fs1, ui.fs2]) {
+  b.hidden = !canFull;
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    try {
+      const el = document.documentElement;
+      if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else { const r = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (r && r.catch) r.catch(() => {}); }
+    } catch { /* refused */ }
+  });
+}
+
+// leave the game paused when the tab or app goes to the background
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') setMode('pause'); });
+
+ui.title.addEventListener('click', () => { if (settled()) startGame(); });
+ui.resume.addEventListener('click', (e) => { e.stopPropagation(); resume(); });
+ui.pause.addEventListener('click', (e) => { if (e.target === ui.pause && settled()) resume(); });
 ui.retry.addEventListener('click', (e) => { e.stopPropagation(); retryDay(); });
 ui.newgame.addEventListener('click', (e) => { e.stopPropagation(); location.reload(); });
-ui.win.addEventListener('click', () => location.reload());
+ui.win.addEventListener('click', () => { if (settled()) location.reload(); });
 ui.note.addEventListener('click', () => closeNote());
 
 function setMode(m) {
@@ -176,7 +263,10 @@ function setMode(m) {
   ui.death.hidden = m !== 'dead';
   ui.win.hidden = m !== 'won';
   ui.hud.hidden = m === 'title';
-  if (m === 'dead' || m === 'won') document.exitPointerLock?.();
+  document.body.classList.toggle('playing', m === 'play');
+  document.body.dataset.mode = m;
+  modeSince = performance.now();
+  if (m === 'dead' || m === 'won') input.releaseLock();
 }
 
 let paTimer = 0;
@@ -284,7 +374,7 @@ function retryDay() {
   sound.init();
   sound.setVolume(settings.vol);
   setMode('play');
-  lock();
+  input.requestLock();
   sound.chime();
   pa(`Day ${dayNum}. The store is open.`, false);
 }
@@ -318,7 +408,7 @@ function toggleFlash() {
   sound.flashClick();
 }
 
-function updatePlayer(dt) {
+function updatePlayer(dt, inp) {
   player.noiseBoost = Math.max(0, player.noiseBoost - dt * 6);
   if (player.flash) player.battery = Math.max(0, player.battery - BATTERY_RATE * dt * (night ? 1 : 0.25));
   if (player.battery <= 0) player.flash = false;
@@ -338,14 +428,11 @@ function updatePlayer(dt) {
 
   fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   right.set(-fwd.z, 0, fwd.x);
-  let mx = 0, mz = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) { mx += fwd.x; mz += fwd.z; }
-  if (keys.has('KeyS') || keys.has('ArrowDown')) { mx -= fwd.x; mz -= fwd.z; }
-  if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += right.x; mz += right.z; }
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= right.x; mz -= right.z; }
+  const mx = fwd.x * inp.y + right.x * inp.x, mz = fwd.z * inp.y + right.z * inp.x;
   const len = Math.hypot(mx, mz);
-  const moving = len > 0;
-  const wantSprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const moving = len > 0.08;
+  const wantSprint = inp.sprint;
+  const analog = Math.min(1, len);
   if (player.stamina <= 0) player.exhausted = true;
   if (player.exhausted && player.stamina > 30) player.exhausted = false;
   const sprint = moving && wantSprint && !player.exhausted;
@@ -356,7 +443,7 @@ function updatePlayer(dt) {
   player.noise = Math.max(base, player.noiseBoost);
 
   if (moving) {
-    const p = { x: player.pos.x + (mx / len) * speed * dt, z: player.pos.z + (mz / len) * speed * dt };
+    const p = { x: player.pos.x + (mx / len) * speed * analog * dt, z: player.pos.z + (mz / len) * speed * analog * dt };
     world.resolve(p, 0.3);
     const moved = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
     player.pos.x = p.x; player.pos.z = p.z;
@@ -404,12 +491,13 @@ function target() {
 
 function describe(t) {
   if (!t) return '';
-  if (t.type === 'wardrobe') return '[E] hide in the wardrobe';
-  if (t.type === 'bed') return '[E] hide under the bed';
-  if (t.kind === 'food') return `[E] eat ${t.info.name}`;
-  if (t.kind === 'battery') return '[E] take batteries';
-  if (t.kind === 'throwable') return player.carry >= MAX_CARRY ? 'Your hands are full' : `[E] take the ${t.info.name}`;
-  return '[E] read note';
+  const k = keyName('use');
+  if (t.type === 'wardrobe') return `${k} hide in the wardrobe`;
+  if (t.type === 'bed') return `${k} hide under the bed`;
+  if (t.kind === 'food') return `${k} eat ${t.info.name}`;
+  if (t.kind === 'battery') return `${k} take batteries`;
+  if (t.kind === 'throwable') return player.carry >= MAX_CARRY ? 'Your hands are full' : `${k} take the ${t.info.name}`;
+  return `${k} read note`;
 }
 
 function interact() {
@@ -432,7 +520,7 @@ function interact() {
   } else if (t.kind === 'throwable') {
     player.carry++;
     sound.pickup();
-    pa(`You took the ${t.info.name}. Throw it with G or right click to make a noise somewhere else.`, false);
+    pa(`You took the ${t.info.name}. Throw it with ${keyName('throw')} to make a noise somewhere else.`, false);
   } else {
     sound.pickup();
     openNote();
@@ -551,7 +639,8 @@ function spawnStaff(kind, anywhere = false) {
     const x = (pcx + ox + (vertical ? 0.5 : 0)) * CELL;
     const z = (pcz + oz + (vertical ? 0 : 0.5)) * CELL;
     const d = Math.hypot(x - player.pos.x, z - player.pos.z);
-    if (d < (anywhere ? 10 : 18) || d > 36) continue;
+    const far = world.radius * CELL - 5;
+    if (d < (anywhere ? 10 : Math.min(18, far - 8)) || d > far) continue;
     if (canSee({ x, z }, 1.5)) continue;
     if (!world.nav.walkableAt(x, z)) continue;
     staff.push(new Staff(scene, x, z, kind));
@@ -640,7 +729,7 @@ function updateEnemies(dt) {
   staff = staff.filter((s) => {
     const d = Math.hypot(s.pos.x - player.pos.x, s.pos.z - player.pos.z);
     const extra = counts[s.kind] > wanted(s.kind);
-    const gone = d > 40 || (extra && s.state !== 'chase' && (d > 16 || !night));
+    const gone = d > world.radius * CELL - 2 || (extra && s.state !== 'chase' && (d > 16 || !night));
     if (gone) { s.hum?.stop(); s.remove(); counts[s.kind]--; }
     return !gone;
   });
@@ -648,8 +737,8 @@ function updateEnemies(dt) {
 
 // ---------------------------------------------------------------- endings
 function recordBest() {
-  const b = Math.max(nightsSurvived, Number(localStorage.getItem('flatpack-best') || 0));
-  localStorage.setItem('flatpack-best', b);
+  const b = Math.max(nightsSurvived, Number(store.get('flatpack-best', 0)));
+  store.set('flatpack-best', b);
   return b;
 }
 
@@ -735,10 +824,12 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  const inp = handleInput(dt);
+  autoQuality(dt);
   if (mode === 'play') {
     time += dt;
     advanceClock(dt);
-    updatePlayer(dt);
+    updatePlayer(dt, inp);
     updateProjectiles(dt);
     syncMannequins();
     if (mode === 'play') updateEnemies(dt);
@@ -764,10 +855,10 @@ function frame(now) {
   tmpCol.copy(DAY_FOG).lerp(NIGHT_FOG, nightK);
   scene.fog.color.copy(tmpCol);
   scene.fog.near = THREE.MathUtils.lerp(12, 1, nightK);
-  scene.fog.far = THREE.MathUtils.lerp(62, player.flash ? 26 : 16, nightK);
+  scene.fog.far = THREE.MathUtils.lerp(world.radius === 2 ? 30 : 62, player.flash ? 26 : 16, nightK);
   const flicker = player.battery < 12 && Math.sin(time * 37) * Math.sin(time * 11) > 0.3;
   flash.intensity = player.flash && !player.hidden && !flicker ? nightK * 24 : 0;
-  flash.castShadow = nightK > 0.3;
+  flash.castShadow = nightK > 0.3 && Q.shadows > 0;
   world.setLight(nightK, time);
   updateLights();
   sound.setNight(nightK);
@@ -794,18 +885,20 @@ function frame(now) {
     ui.hunger.parentElement.classList.toggle('low', player.hunger < 25);
     ui.battery.parentElement.classList.toggle('low', player.battery < 15);
     ui.notes.textContent = player.notes ? `NOTES ${player.notes}/${STORY.NOTES.length}` : '';
-    ui.carry.textContent = player.carry ? `THROWABLES ${player.carry} · G` : '';
+    ui.carry.textContent = player.carry ? `THROWABLES ${player.carry} · ${input.label('throw')}` : '';
     ui.noise.style.setProperty('--n', Math.min(1, player.noise / 18));
     ui.noise.textContent = player.hidden ? 'HIDDEN' : player.noise === 0 ? 'SILENT' : player.noise < 5 ? 'QUIET' : player.noise < 10 ? 'HEARD' : 'LOUD';
     ui.light.textContent = nightK > 0.5 && !player.hidden ? (player.lit ? 'IN LIGHT' : 'IN SHADOW') : '';
     ui.light.classList.toggle('lit', player.lit);
-    ui.prompt.textContent = readingNote ? '[E] put the note down' : player.hidden ? '[E] come out' : describe(target());
+    ui.prompt.textContent = readingNote ? `${keyName('use')} put the note down` : player.hidden ? `${keyName('use')} come out` : describe(target());
+    if (hintTimer > 0 && (hintTimer -= dt) <= 0) ui.hint.classList.remove('show');
     if (paTimer > 0 && (paTimer -= dt) <= 0) ui.pa.classList.remove('show', 'voice');
   }
 
   post.render(dt, { time, chase: chasing || mode === 'dying' ? 1 : 0, fear: heartLevel, night: nightK });
   requestAnimationFrame(frame);
 }
+applyQuality(settings.quality === 'auto' ? (isTouchDevice() ? 'medium' : 'high') : settings.quality);
 requestAnimationFrame(frame);
 
 // test hooks for screenshots and automated checks
@@ -821,5 +914,5 @@ window.__game = {
     const c = world.chunkAt(x, z); (c.mqs ||= []).push(m); m.alive = true; return m;
   },
   openExit, state: () => ({ mode, night, dayNum, nightsSurvived, finale }),
-  camera,
+  camera, input, applyQuality,
 };
