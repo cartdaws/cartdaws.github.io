@@ -137,4 +137,5 @@ body.touch.sight.legs #touch { display: block; }
 }
 @media (min-width: 801px) { #paneltoggle { display: none !important; } #view { width: calc(100% - 360px); } }
 #crash.black { background: #000; }
-#crash .scare { width: min(92vmin, 900px); height: min(92vmin, 900px); animation: shake 0.05s infinite; }
+#crash .scare { width: min(92vmin, 900px); height: min(92vmin, 900px); animation: jolt 0.05s infinite; }
+@keyframes jolt { 50% { transform: translate(6px, -4px) scale(1.03); } }

@@ -104,10 +104,10 @@ function applyWorld() {
   for (const [up, room] of [['room_hall', 'hall'], ['room_sunroom', 'sunroom'], ['room_library', 'library'], ['cellar', 'cellar']]) if (s.up[up] && !world.open[room]) world.openRoom(room);
   world.bin.visible = !!s.up.compost || s.composted > 0;
   world.player.seated = !s.up.legs;
+  if (s.act >= 3) { breakNorthWall(); startCombat(); $('hp').hidden = false; }
   const pos = s.flags.pos;
   if (pos && s.up.legs) { world.player.x = pos[0]; world.player.z = pos[1]; world.player.yaw = pos[2]; if (pos[3] && world.open.cellar) world.goCellar(true), world.player.x = pos[0], world.player.z = pos[1]; }
   if (!world.walkable(world.player.x, world.player.z)) { world.player.x = 0; world.player.z = 1.5; if (world.player.inCellar) world.goCellar(false); }
-  if (s.act >= 3) { breakNorthWall(); startCombat(); $('hp').hidden = false; }
   setNight(isNight());
   for (const k in s.notes) if (world.notes?.[k]) world.notes[k].material = world.notes[k].material; // notes stay where they are
 }
