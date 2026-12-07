@@ -354,7 +354,7 @@ function drawChairs(dt) {
     w.liquid.material.color.set(tierColor(m.tank));
     const working = on && m.cur && m.tank.n < cap;
     w.lamp.material.color.set(!on ? 0x333333 : m.body ? 0x8a0010 : m.tank.n >= cap ? 0xffc040 : working ? 0x60e070 : 0x9aa0a0);
-    w.dial.rotation.z += working ? dt * 3 : 0;
+    w.dial.rotation.y -= working ? dt * 3 : 0; // (spin flat, about its own axis)
     w.bulbs.forEach((b, k) => b.material.color.set(working && Math.floor(world.time * 6 + k) % 5 === 0 ? (m.cur.who ? 0xff8ab0 : 0xffe080) : 0x777777));
     // the dome comes down over whoever is sitting there
     const want = m.cur?.who || m.body ? 1.4 : 1.62;

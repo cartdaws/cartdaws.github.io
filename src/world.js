@@ -553,6 +553,7 @@ export class World {
     add(S, box(0.2, 0.06, 0.01), toon(0x3a4a4a), 0.62, 1.08, -0.596);
     const lamp = keep(add(st, sph(0.035, 8, 6), basic(0x444444), 0.62, 1.12, -0.6));
     const dial = keep(add(st, cyl(0.045, 0.045, 0.02, 12), M.pink, 0.62, 0.92, -0.59)); dial.rotation.x = Math.PI / 2;
+    add(dial, box(0.012, 0.006, 0.038), M.white, 0, 0.012, 0.016); // a pointer, so you can see it turn
     // straps, for later
     const straps = keep(new THREE.Group()); st.add(straps); straps.visible = false;
     const lm = M.leather;
