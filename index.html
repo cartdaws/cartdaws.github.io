@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FLATPACK</title>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud" hidden>
+    <div id="top">
+      <div id="day">DAY 1</div>
+      <div id="clock">10:00</div>
+    </div>
+    <div id="bars">
+      <label>HUNGER<div class="bar"><div id="hunger"></div></div></label>
+      <label>STAMINA<div class="bar"><div id="stamina"></div></div></label>
+    </div>
+    <div id="crosshair"></div>
+    <div id="prompt"></div>
+    <div id="pa"></div>
+    <div id="vignette"></div>
+  </div>
+
+  <div id="title" class="screen">
+    <h1>FLATPACK</h1>
+    <p class="tag">You only came in for a lamp.</p>
+    <p class="hint">The store has no exit. The staff are helpful while it is open.<br />When it closes, stay out of sight and keep eating.</p>
+    <p class="controls">WASD move &middot; Shift run &middot; Mouse look &middot; E eat &middot; F flashlight (they see the light)</p>
+    <p class="go">Click to enter the store</p>
+  </div>
+
+  <div id="pause" class="screen" hidden>
+    <h2>PAUSED</h2>
+    <p class="go">Click to keep shopping</p>
+  </div>
+
+  <div id="death" class="screen" hidden>
+    <h2 id="death-text">THE STORE IS CLOSED</h2>
+    <p id="death-sub"></p>
+    <p class="go">Click to try again</p>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
