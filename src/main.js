@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { World, CELL } from './world.js';
-import { Staff } from './staff.js';
+import { World, CELL, hash, rng, ITEM_GEO } from './world.js';
+import { Staff, Mannequin } from './enemies.js';
 import { Sound, announce, staffVoice } from './audio.js';
+import { makePost } from './post.js';
 import * as STORY from './story.js';
 import './style.css';
 
@@ -14,13 +15,16 @@ const WALK = 3.3, SPRINT = 6.2, CROUCH = 1.6;
 const HUNGER_RATE = 100 / 300;        // empty in five minutes
 const BATTERY_RATE = 100 / 170;       // a full battery lasts most of a night
 const NOISE = { still: 0, crouch: 2.5, walk: 7, sprint: 18 };
+const MAX_CARRY = 3;
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: params.has('shot') });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: params.has('shot') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -28,29 +32,46 @@ const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 1
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-const DAY_FOG = new THREE.Color(0xcfccc2), NIGHT_FOG = new THREE.Color(0x030304);
+const DAY_FOG = new THREE.Color(0xcfccc2), NIGHT_FOG = new THREE.Color(0x020203);
 scene.fog = new THREE.Fog(DAY_FOG.clone(), 6, 48);
 scene.background = scene.fog.color;
-const hemi = new THREE.HemisphereLight(0xfffbee, 0x8d887c, 3.2);
+const hemi = new THREE.HemisphereLight(0xfffbee, 0x8d887c, 3.0);
 scene.add(hemi);
-const flash = new THREE.SpotLight(0xfff0d4, 0, 30, 0.42, 0.6, 1.6);
-flash.position.set(0.15, -0.1, 0);
+
+// the flashlight casts real shadows
+const flash = new THREE.SpotLight(0xfff0d4, 0, 32, 0.45, 0.55, 1.5);
+flash.position.set(0.18, -0.12, 0.05);
 flash.target.position.set(0, -0.05, -1);
+flash.castShadow = true;
+flash.shadow.mapSize.set(1024, 1024);
+flash.shadow.camera.near = 0.15;
+flash.shadow.camera.far = 32;
+flash.shadow.bias = -0.0004;
+flash.shadow.normalBias = 0.03;
 camera.add(flash, flash.target);
 
+// a few real lights follow the panels that still work at night
+const lightPool = Array.from({ length: 4 }, () => {
+  const l = new THREE.PointLight(0xdfe8ff, 0, 11, 1.6);
+  scene.add(l);
+  return l;
+});
+
 // dust hanging in the air
-const DUST = 500;
+const DUST = 600;
 const dustGeo = new THREE.BufferGeometry();
 dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST * 3).map(() => (Math.random() - 0.5) * 16), 3));
-const dustMat = new THREE.PointsMaterial({ color: 0xfff6e0, size: 0.018, transparent: true, opacity: 0.35, depthWrite: false });
+const dustMat = new THREE.PointsMaterial({ color: 0xfff6e0, size: 0.016, transparent: true, opacity: 0.35, depthWrite: false });
 const dust = new THREE.Points(dustGeo, dustMat);
 dust.frustumCulled = false;
 scene.add(dust);
 
+const post = makePost(renderer, scene, camera);
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  post.resize(innerWidth, innerHeight);
 });
 
 // ---------------------------------------------------------------- state
@@ -59,8 +80,8 @@ const sound = new Sound();
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
   'title', 'pause', 'death', 'win', 'hud', 'clock', 'day', 'goal', 'hunger', 'stamina', 'battery',
-  'prompt', 'pa', 'vignette', 'death-text', 'death-sub', 'win-sub', 'note', 'note-text', 'note-count',
-  'notes', 'noise', 'hide-mask', 'best', 'sens', 'vol', 'resume', 'grain',
+  'prompt', 'pa', 'death-text', 'death-sub', 'win-sub', 'note', 'note-text', 'note-count',
+  'notes', 'noise', 'light', 'carry', 'hide-mask', 'best', 'sens', 'vol', 'resume', 'retry', 'newgame', 'flashout',
 ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(id)]));
 
 const settings = { sens: 1, vol: 0.9, ...JSON.parse(localStorage.getItem('flatpack-settings') || '{}') };
@@ -79,34 +100,42 @@ const player = {
   yaw: Math.PI / 2, pitch: 0,
   stamina: 100, hunger: 100, battery: 100, exhausted: false,
   crouch: false, eyeY: 1.62, noise: 0, noiseBoost: 0,
-  flash: true, bob: 0, stepAcc: 0,
+  flash: true, bob: 0, stepAcc: 0, lit: false,
   hidden: null, hideYaw: 0,
-  notes: 0,
+  notes: 0, carry: 0,
 };
 
-let mode = 'title'; // title | play | pause | dead | won
-let time = 0;       // seconds since start
+let mode = 'title'; // title | play | pause | dying | dead | won
+let time = 0;
 let phaseT = 0;
 let night = false, nightK = 0;
 let dayNum = Number(params.get('day') || 1), nightsSurvived = dayNum - 1;
 let staff = [];
 let spawnTimer = 0;
-let chasing = false;
+let chasing = false, heartLevel = 0;
 let middaySaid = false;
 let finale = false;
 let readingNote = null;
+let noises = [], noiseId = 0;
+let projectiles = [], shards = [];
+let dying = null;
+let checkpoint = null;
 if (params.has('night')) phaseT = DAY_LEN - 3;
 
 // ---------------------------------------------------------------- input
 const keys = new Set();
 addEventListener('keydown', (e) => {
   keys.add(e.code);
+  if (mode === 'dead' && e.code === 'KeyR') retryDay();
   if (mode !== 'play') return;
   if (e.code === 'KeyF') toggleFlash();
   if (e.code === 'KeyE') interact();
+  if (e.code === 'KeyG') throwItem();
   if (e.code === 'KeyC' && !player.hidden) player.crouch = !player.crouch;
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('mousedown', (e) => { if (mode === 'play' && e.button === 2) throwItem(); });
 
 const canvas = renderer.domElement;
 addEventListener('mousemove', (e) => {
@@ -131,10 +160,12 @@ ui.title.addEventListener('click', () => {
   setMode('play');
   lock();
   sound.chime();
+  saveCheckpoint();
   pa('Welcome. The store is open. We hope you find everything you need.');
 });
 ui.resume.addEventListener('click', () => { setMode('play'); lock(); });
-ui.death.addEventListener('click', () => location.reload());
+ui.retry.addEventListener('click', (e) => { e.stopPropagation(); retryDay(); });
+ui.newgame.addEventListener('click', (e) => { e.stopPropagation(); location.reload(); });
 ui.win.addEventListener('click', () => location.reload());
 ui.note.addEventListener('click', () => closeNote());
 
@@ -165,6 +196,10 @@ function say(text, from) {
   paTimer = 3;
 }
 
+function noise(x, z, r) {
+  noises.push({ id: ++noiseId, x, z, r, t: time });
+}
+
 // ---------------------------------------------------------------- clock and story
 function clockText() {
   const minutes = night
@@ -186,18 +221,20 @@ function advanceClock(dt) {
     night = true; phaseT = 0;
     sound.chime();
     pa(STORY.CLOSING[Math.min(dayNum - 1, STORY.CLOSING.length - 1)]);
+    wakeMannequins();
   } else if (night && phaseT >= NIGHT_LEN) {
     night = false; phaseT = 0; dayNum++; nightsSurvived++; middaySaid = false;
     sound.chime();
     if (nightsSurvived >= STORY.NIGHTS_TO_SURVIVE) openExit();
     else pa(STORY.OPENING[Math.min(dayNum - 1, STORY.OPENING.length - 1)]);
+    for (const m of allMannequins()) m.alive = false;
+    saveCheckpoint();
   }
 }
 
 function openExit() {
   const pcx = Math.round(player.pos.x / CELL), pcz = Math.round(player.pos.z / CELL);
-  const a = Math.floor(Math.random() * 4);
-  const [dx, dz] = [[4, 1], [-1, 4], [-4, -1], [1, -4]][a];
+  const [dx, dz] = [[4, 1], [-1, 4], [-4, -1], [1, -4]][Math.floor(Math.random() * 4)];
   world.openExit(pcx + dx, pcz + dz);
   world.update(player.pos.x, player.pos.z, 49);
   middaySaid = true;
@@ -206,10 +243,70 @@ function openExit() {
 
 function startFinale() {
   finale = true;
-  night = true; phaseT = 4; // only a moment of grace
+  night = true; phaseT = 4;
   sound.chime();
   pa(STORY.FINALE);
   for (let i = 0; i < 4; i++) spawnStaff('clerk', true);
+  wakeMannequins(0.8);
+}
+
+// ---------------------------------------------------------------- checkpoints
+function saveCheckpoint() {
+  checkpoint = {
+    dayNum, nightsSurvived, exit: world.exit, eaten: new Set(world.eaten),
+    hunger: Math.max(player.hunger, 60), battery: Math.max(player.battery, 50),
+    notes: player.notes, carry: player.carry,
+    x: player.pos.x, z: player.pos.z, yaw: player.yaw,
+  };
+}
+
+function retryDay() {
+  if (!checkpoint) return location.reload();
+  const c = checkpoint;
+  for (const s of staff) { s.hum?.stop(); s.remove(); }
+  staff = [];
+  for (const p of projectiles) scene.remove(p.mesh);
+  for (const s of shards) scene.remove(s.mesh);
+  projectiles = []; shards = []; noises = [];
+  dayNum = c.dayNum; nightsSurvived = c.nightsSurvived;
+  night = false; nightK = 0; phaseT = 0; finale = false; middaySaid = !!c.exit; dying = null;
+  Object.assign(player, {
+    hunger: c.hunger, battery: c.battery, notes: c.notes, carry: c.carry, stamina: 100,
+    exhausted: false, crouch: false, hidden: null, flash: true, yaw: c.yaw, pitch: 0, noiseBoost: 0,
+  });
+  player.pos.set(c.x, 0, c.z);
+  world.exit = c.exit;
+  world.eaten = new Set(c.eaten);
+  for (const k of [...world.chunks.keys()]) world.unload(k);
+  world.update(player.pos.x, player.pos.z, 49);
+  closeNote();
+  ui.hideMask.hidden = true;
+  sound.init();
+  sound.setVolume(settings.vol);
+  setMode('play');
+  lock();
+  sound.chime();
+  pa(`Day ${dayNum}. The store is open.`, false);
+}
+
+// ---------------------------------------------------------------- seeing
+// Can the player see this point? Used by clerks (by day) and mannequins.
+const camFwd = new THREE.Vector3();
+function canSee(pos, h = 1.3) {
+  if (player.hidden) return false;
+  camera.updateMatrixWorld();
+  camera.getWorldDirection(camFwd);
+  const dx = pos.x - camera.position.x, dy = h - camera.position.y, dz = pos.z - camera.position.z;
+  const d = Math.hypot(dx, dy, dz);
+  const dot = (dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) / d;
+  if (dot < 0.62) return false; // outside the view
+  if (!world.sightClear(player.pos.x, player.pos.z, pos.x, pos.z, 1.4)) return false;
+  if (nightK < 0.5) return true;
+  // in the dark you can only see what light falls on
+  if (d < 3.2) return true;
+  if (player.flash && flash.intensity > 0 && dot > 0.88 && d < 22) return true;
+  for (const l of lightPool) if (l.intensity > 1 && Math.hypot(l.position.x - pos.x, l.position.z - pos.z) < 4.5) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- player
@@ -218,7 +315,7 @@ const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function toggleFlash() {
   if (player.battery <= 0) { player.flash = false; return; }
   player.flash = !player.flash;
-  sound.click(0.15, 0);
+  sound.flashClick();
 }
 
 function updatePlayer(dt) {
@@ -267,7 +364,7 @@ function updatePlayer(dt) {
     player.stepAcc += moved;
     if (player.stepAcc > (sprint ? 0.95 : player.crouch ? 0.6 : 0.75)) {
       player.stepAcc = 0;
-      sound.step(sprint ? 0.22 : player.crouch ? 0.03 : 0.1, 0, 1.2);
+      sound.step(world.surfaceAt(player.pos.x, player.pos.z), sprint ? 0.32 : player.crouch ? 0.04 : 0.14);
     }
   }
 
@@ -276,7 +373,11 @@ function updatePlayer(dt) {
   camera.position.set(player.pos.x, player.eyeY + Math.sin(player.bob) * 0.035, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, Math.sin(player.bob * 0.5) * 0.004);
 
-  // the way out
+  // standing under a working light makes you easy to see
+  player.lit = false;
+  if (nightK > 0.5) for (const l of lightPool)
+    if (l.intensity > 1 && Math.hypot(l.position.x - player.pos.x, l.position.z - player.pos.z) < 3.8) player.lit = true;
+
   const door = world.exitDoor();
   if (door) {
     const d = Math.hypot(door.x - player.pos.x, door.z - player.pos.z);
@@ -288,25 +389,26 @@ function updatePlayer(dt) {
 // Whatever is in front of you: an item to take, or a place to hide.
 function target() {
   fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-  let best = null, bd = 2.0;
+  let found = null, bd = 2.0;
   const consider = (x, z, thing, reach = 2.0) => {
     const dx = x - player.pos.x, dz = z - player.pos.z, d = Math.hypot(dx, dz);
-    if (d < Math.min(bd, reach) && (dx * fwd.x + dz * fwd.z) / Math.max(d, 0.01) > 0.5) { best = thing; bd = d; }
+    if (d < Math.min(bd, reach) && (dx * fwd.x + dz * fwd.z) / Math.max(d, 0.01) > 0.5) { found = thing; bd = d; }
   };
   for (const it of world.items()) consider(it.mesh.position.x, it.mesh.position.z, it);
   for (const h of world.hides(player.pos.x, player.pos.z)) {
     const off = h.type === 'bed' ? 1.05 : 0.3;
     consider(h.x + h.fx * off, h.z + h.fz * off, h, 1.6);
   }
-  return best;
+  return found;
 }
 
 function describe(t) {
   if (!t) return '';
   if (t.type === 'wardrobe') return '[E] hide in the wardrobe';
   if (t.type === 'bed') return '[E] hide under the bed';
-  if (t.kind === 'food') return `[E] eat ${t.food.name}`;
+  if (t.kind === 'food') return `[E] eat ${t.info.name}`;
   if (t.kind === 'battery') return '[E] take batteries';
+  if (t.kind === 'throwable') return player.carry >= MAX_CARRY ? 'Your hands are full' : `[E] take the ${t.info.name}`;
   return '[E] read note';
 }
 
@@ -316,22 +418,78 @@ function interact() {
   const t = target();
   if (!t) return;
   if (t.type) { hide(t); return; }
+  if (t.kind === 'throwable' && player.carry >= MAX_CARRY) return;
   world.take(t);
   if (t.kind === 'food') {
     player.hunger = Math.min(100, player.hunger + 40);
     player.noiseBoost = 4;
     sound.eat();
-    pa('You ate the ' + t.food.name + '.', false);
+    pa('You ate the ' + t.info.name + '.', false);
   } else if (t.kind === 'battery') {
     player.battery = Math.min(100, player.battery + 55);
     sound.pickup();
     pa('Batteries. The flashlight will last longer.', false);
+  } else if (t.kind === 'throwable') {
+    player.carry++;
+    sound.pickup();
+    pa(`You took the ${t.info.name}. Throw it with G or right click to make a noise somewhere else.`, false);
   } else {
     sound.pickup();
     openNote();
   }
 }
 
+// ---------------------------------------------------------------- throwing
+const throwMat = new THREE.MeshLambertMaterial({ color: 0xe8e4da });
+const shardGeo = new THREE.BoxGeometry(0.03, 0.006, 0.02);
+function throwItem() {
+  if (player.carry <= 0 || player.hidden) return;
+  player.carry--;
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const mesh = new THREE.Mesh(ITEM_GEO.throwable, throwMat);
+  mesh.position.copy(camera.position).addScaledVector(dir, 0.4);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  const v = dir.multiplyScalar(13);
+  v.y += 2.5;
+  projectiles.push({ mesh, v, spin: new THREE.Vector3(Math.random() * 10, Math.random() * 10, 0) });
+  player.noiseBoost = Math.max(player.noiseBoost, 2);
+  sound.throwWhoosh();
+}
+
+function updateProjectiles(dt) {
+  projectiles = projectiles.filter((p) => {
+    p.v.y -= 9.8 * dt;
+    p.mesh.position.addScaledVector(p.v, dt);
+    p.mesh.rotation.x += p.spin.x * dt; p.mesh.rotation.y += p.spin.y * dt;
+    const { x, y, z } = p.mesh.position;
+    if (y > 0.05 && !world.solidAt(x, y, z) && y < 4.4) return true;
+    // smash
+    scene.remove(p.mesh);
+    noise(x, z, 20);
+    sound.shatter3d(x, z);
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(shardGeo, throwMat);
+      m.position.set(x, Math.max(0.05, Math.min(y, 3)), z);
+      scene.add(m);
+      shards.push({ mesh: m, v: new THREE.Vector3((Math.random() - 0.5) * 4, Math.random() * 3, (Math.random() - 0.5) * 4), life: 1.2 });
+    }
+    return false;
+  });
+  shards = shards.filter((s) => {
+    s.life -= dt;
+    s.v.y -= 9.8 * dt;
+    s.mesh.position.addScaledVector(s.v, dt);
+    if (s.mesh.position.y < 0.005) { s.mesh.position.y = 0.005; s.v.set(0, 0, 0); }
+    if (s.life > 0) return true;
+    scene.remove(s.mesh);
+    return false;
+  });
+  noises = noises.filter((n) => time - n.t < 1);
+}
+
+// ---------------------------------------------------------------- notes and hiding
 function openNote() {
   const i = player.notes;
   const text = i < STORY.NOTES.length ? STORY.NOTES[i] : STORY.BLANK_NOTE;
@@ -348,8 +506,7 @@ function closeNote() {
 }
 
 function hide(h) {
-  // anyone who can sense you as you climb in saw where you went
-  if (night) {
+  if (night) { // anyone who can sense you as you climb in saw where you went
     const ctx = staffCtx(0);
     for (const s of staff) {
       const d = Math.hypot(s.pos.x - player.pos.x, s.pos.z - player.pos.z);
@@ -357,7 +514,7 @@ function hide(h) {
     }
   }
   player.hidden = h;
-  player.hideYaw = Math.atan2(-h.fx, -h.fz); // look out of the front
+  player.hideYaw = Math.atan2(-h.fx, -h.fz);
   player.yaw = player.hideYaw;
   player.pitch = h.type === 'bed' ? 0.05 : -0.05;
   player.crouch = false;
@@ -387,18 +544,16 @@ function wanted(kind) {
 
 function spawnStaff(kind, anywhere = false) {
   const pcx = Math.round(player.pos.x / CELL), pcz = Math.round(player.pos.z / CELL);
-  fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   for (let tries = 0; tries < 16; tries++) {
     const ox = Math.floor(Math.random() * 5) - 2, oz = Math.floor(Math.random() * 5) - 2;
     if (Math.abs(ox) < 2 && Math.abs(oz) < 2 && !anywhere) continue;
-    // the middle of a walkway segment is always clear
     const vertical = Math.random() < 0.5;
     const x = (pcx + ox + (vertical ? 0.5 : 0)) * CELL;
     const z = (pcz + oz + (vertical ? 0 : 0.5)) * CELL;
-    const dx = x - player.pos.x, dz = z - player.pos.z, d = Math.hypot(dx, dz);
+    const d = Math.hypot(x - player.pos.x, z - player.pos.z);
     if (d < (anywhere ? 10 : 18) || d > 36) continue;
-    if ((dx * fwd.x + dz * fwd.z) / d > 0.3 && world.sightClear(player.pos.x, player.pos.z, x, z)) continue;
-    if (!world.isFree(x, z, 0.4)) continue;
+    if (canSee({ x, z }, 1.5)) continue;
+    if (!world.nav.walkableAt(x, z)) continue;
     staff.push(new Staff(scene, x, z, kind));
     return;
   }
@@ -406,19 +561,43 @@ function spawnStaff(kind, anywhere = false) {
 
 function staffCtx(dt) {
   return {
-    dt, time, night, player, world, sound,
+    dt, time, night, player, world, sound, noises, canSee,
     nightAge: night ? phaseT : 0,
-    say: () => {},
+    budget: { n: 2 },
+    say,
     chaseSpeed: Math.min(4.6 + dayNum * 0.25, 6.0) + (finale ? 0.4 : 0),
-    visionRange: (player.flash ? 24 : 11) * (player.crouch ? 0.6 : 1),
-    onCatch: (s) => s.kind === 'manager'
-      ? die('THE MANAGER HEARD YOU', 'It does not need to see.')
-      : die('THE STORE IS CLOSED', 'Staff assisted you.'),
-    onFound: () => die('THEY FOUND YOU', 'It watched you climb in.'),
+    visionRange: (player.flash ? 24 : 11) * (player.lit ? 1.6 : 1) * (player.crouch ? 0.6 : 1),
+    onCatch: (s) => startDying(s),
+    onFound: (s) => startDying(s, true),
   };
 }
 
-function updateStaff(dt) {
+// ---------------------------------------------------------------- mannequins
+function allMannequins() {
+  const out = [];
+  for (const c of world.chunks.values()) if (c.mqs) out.push(...c.mqs);
+  return out;
+}
+
+function syncMannequins() {
+  for (const c of world.chunks.values()) {
+    if (c.mqs || !c.mannequins.length) continue;
+    const r = rng(hash(c.cx, c.cz, 11));
+    c.mqs = c.mannequins.map((spot) => {
+      const m = new Mannequin(scene, spot, r);
+      if (night && phaseT > 0) m.alive = Math.random() < aliveChance();
+      return m;
+    });
+  }
+}
+world.onUnload = (c) => { if (c.mqs) for (const m of c.mqs) m.remove(); };
+
+function aliveChance() { return Math.min(0.3 + (dayNum - 1) * 0.1, 0.65); }
+function wakeMannequins(p = aliveChance()) {
+  for (const m of allMannequins()) m.alive = Math.random() < p;
+}
+
+function updateEnemies(dt) {
   spawnTimer -= dt;
   if (spawnTimer <= 0) {
     for (const kind of ['clerk', 'manager']) {
@@ -426,16 +605,35 @@ function updateStaff(dt) {
     }
   }
   const ctx = staffCtx(dt);
-  let anyChase = false, heart = 0;
+  let anyChase = false, heart = 0, nearest = Infinity;
   for (const s of staff) {
-    ctx.say = (text) => say(text, s);
     const r = s.update(ctx);
+    if (mode !== 'play') return;
     if (r.chasing) anyChase = true;
     if (r.startedChase && !chasing) sound.sting();
     if (night) heart = Math.max(heart, Math.max(0, 1 - r.dist / 20) * (r.chasing ? 1 : 0.45));
+    nearest = Math.min(nearest, r.dist);
+  }
+  for (const m of allMannequins()) {
+    m.update(ctx);
+    if (mode !== 'play') return;
+    if (night && m.alive && !m.seen) heart = Math.max(heart, Math.max(0, 1 - Math.hypot(m.pos.x - player.pos.x, m.pos.z - player.pos.z) / 15) * 0.7);
   }
   chasing = anyChase;
+  heartLevel = heart;
   sound.heart(time, heart);
+  const breath = Math.max(player.exhausted ? 1 : (30 - player.stamina) / 30, player.hidden && nearest < 7 ? 0.7 : 0);
+  sound.breathe(time, breath);
+
+  // the three nearest wandering clerks hum the jingle at night
+  const hummers = new Set(staff.filter((s) => s.kind === 'clerk' && night && s.state === 'wander')
+    .sort((a, b) => a.pos.distanceTo(player.pos) - b.pos.distanceTo(player.pos)).slice(0, 3));
+  for (const s of staff) {
+    if (s.kind !== 'clerk' || !sound.ctx) continue;
+    if (!s.hum && hummers.has(s)) s.hum = sound.attachHum();
+    if (s.hum) s.hum.set(s.pos.x, s.pos.z, hummers.has(s) ? 1 : 0, s.occluded(ctx), time);
+  }
+
   // drop staff that have fallen far behind, or extras when the store opens
   const counts = { clerk: 0, manager: 0 };
   for (const s of staff) counts[s.kind]++;
@@ -443,7 +641,7 @@ function updateStaff(dt) {
     const d = Math.hypot(s.pos.x - player.pos.x, s.pos.z - player.pos.z);
     const extra = counts[s.kind] > wanted(s.kind);
     const gone = d > 40 || (extra && s.state !== 'chase' && (d > 16 || !night));
-    if (gone) { s.remove(); counts[s.kind]--; }
+    if (gone) { s.hum?.stop(); s.remove(); counts[s.kind]--; }
     return !gone;
   });
 }
@@ -455,14 +653,53 @@ function recordBest() {
   return b;
 }
 
+// The catch: a moment face to face before the screen goes.
+function startDying(killer, found = false) {
+  if (mode !== 'play') return;
+  mode = 'dying';
+  if (player.hidden) { ui.hideMask.hidden = true; }
+  fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+  const from = player.hidden ? { x: camera.position.x, z: camera.position.z } : player.pos;
+  killer.pos.set(from.x + fwd.x * 0.75, 0, from.z + fwd.z * 0.75);
+  killer.yaw = Math.atan2(from.x - killer.pos.x, from.z - killer.pos.z);
+  killer.rig.root.position.copy(killer.pos);
+  killer.rig.root.rotation.y = killer.yaw;
+  dying = { killer, t: 0, found };
+  sound.death();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function updateDying(dt) {
+  dying.t += dt;
+  const head = new THREE.Vector3();
+  dying.killer.rig.head.getWorldPosition(head);
+  head.y += 0.15;
+  const m = new THREE.Matrix4().lookAt(camera.position, head, camera.up);
+  const q = new THREE.Quaternion().setFromRotationMatrix(m);
+  camera.quaternion.slerp(q, Math.min(1, dt * 10));
+  camera.position.x += (Math.random() - 0.5) * 0.02;
+  camera.position.y += (Math.random() - 0.5) * 0.02;
+  ui.flashout.style.opacity = Math.min(1, Math.max(0, (dying.t - 0.8) * 3));
+  if (dying.t > 1.3) {
+    const k = dying.killer.kind;
+    const [title, sub] = dying.found ? ['THEY FOUND YOU', 'It watched you climb in.']
+      : k === 'manager' ? ['THE MANAGER HEARD YOU', 'It does not need to see.']
+        : k === 'clerk' ? ['THE STORE IS CLOSED', 'Staff assisted you.']
+          : ['YOU LOOKED AWAY', 'It only moves when nobody is watching.'];
+    die(title, sub);
+  }
+}
+
 function die(title, sub) {
   if (mode === 'dead' || mode === 'won') return;
   setMode('dead');
-  sound.death();
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (!dying) sound.death();
+  dying = null;
+  ui.flashout.style.opacity = 0;
   const b = recordBest();
   ui.deathText.textContent = title;
   ui.deathSub.textContent = `${sub}  Nights survived: ${nightsSurvived}. Best: ${b}.`;
+  ui.retry.textContent = `Try day ${checkpoint?.dayNum ?? 1} again`;
 }
 
 function win() {
@@ -475,6 +712,23 @@ function win() {
   announce('Thank you for shopping with us. Please come again.', 400);
 }
 
+// ---------------------------------------------------------------- lights
+let lightAt = 0;
+function updateLights() {
+  if (time < lightAt && mode === 'play') return;
+  lightAt = time + 0.2;
+  const lit = world.litPanels(player.pos.x, player.pos.z, nightK)
+    .map((l) => ({ ...l, d: Math.hypot(l.x - player.pos.x, l.z - player.pos.z) }))
+    .sort((a, b) => a.d - b.d);
+  lightPool.forEach((l, i) => {
+    const p = lit[i];
+    if (!p || p.d > 26) { l.intensity = 0; return; }
+    l.position.set(p.x, p.y, p.z);
+    l.color.set(p.warm ? 0xffc890 : 0xdfe8ff);
+    l.intensity = p.level * (p.warm ? 14 : 9);
+  });
+}
+
 // ---------------------------------------------------------------- frame
 const tmpCol = new THREE.Color();
 let last = performance.now();
@@ -485,9 +739,15 @@ function frame(now) {
     time += dt;
     advanceClock(dt);
     updatePlayer(dt);
-    updateStaff(dt);
+    updateProjectiles(dt);
+    syncMannequins();
+    if (mode === 'play') updateEnemies(dt);
     sound.music(time, dayNum);
+    sound.ambience(time, night, player.pos.x, player.pos.z);
     if (readingNote && Math.hypot(player.pos.x - readingNote.x, player.pos.z - readingNote.z) > 1.5) closeNote();
+  } else if (mode === 'dying') {
+    time += dt;
+    updateDying(dt);
   } else if (mode === 'title') {
     time += dt;
     player.yaw += dt * 0.05;
@@ -495,19 +755,23 @@ function frame(now) {
     camera.rotation.set(-0.05, player.yaw, 0);
   }
   world.update(player.pos.x, player.pos.z, mode === 'title' && time < 0.1 ? 49 : 2);
+  if (mode === 'title') syncMannequins();
+  sound.listen(camera);
 
   // lighting follows the store's hours
   nightK += ((night ? 1 : 0) - nightK) * Math.min(1, dt * (finale ? 3 : 0.6));
-  hemi.intensity = THREE.MathUtils.lerp(3.2, player.hidden ? 0.4 : 0.1, nightK); // eyes adjust while hiding
+  hemi.intensity = THREE.MathUtils.lerp(3.0, player.hidden ? 0.35 : 0.06, nightK);
   tmpCol.copy(DAY_FOG).lerp(NIGHT_FOG, nightK);
   scene.fog.color.copy(tmpCol);
-  scene.fog.near = THREE.MathUtils.lerp(6, 1, nightK);
-  scene.fog.far = THREE.MathUtils.lerp(48, player.flash ? 24 : 14, nightK);
-  const dying = player.battery < 12 && Math.sin(time * 37) * Math.sin(time * 11) > 0.3;
-  flash.intensity = player.flash && !player.hidden && !dying ? nightK * 30 : 0;
+  scene.fog.near = THREE.MathUtils.lerp(12, 1, nightK);
+  scene.fog.far = THREE.MathUtils.lerp(62, player.flash ? 26 : 16, nightK);
+  const flicker = player.battery < 12 && Math.sin(time * 37) * Math.sin(time * 11) > 0.3;
+  flash.intensity = player.flash && !player.hidden && !flicker ? nightK * 24 : 0;
+  flash.castShadow = nightK > 0.3;
   world.setLight(nightK, time);
+  updateLights();
   sound.setNight(nightK);
-  dustMat.opacity = 0.35 - nightK * 0.22;
+  dustMat.opacity = 0.32 - nightK * 0.2;
   dust.position.set(Math.floor(camera.position.x / 16) * 16, 0, Math.floor(camera.position.z / 16) * 16);
 
   for (const it of world.items()) {
@@ -530,40 +794,32 @@ function frame(now) {
     ui.hunger.parentElement.classList.toggle('low', player.hunger < 25);
     ui.battery.parentElement.classList.toggle('low', player.battery < 15);
     ui.notes.textContent = player.notes ? `NOTES ${player.notes}/${STORY.NOTES.length}` : '';
+    ui.carry.textContent = player.carry ? `THROWABLES ${player.carry} · G` : '';
     ui.noise.style.setProperty('--n', Math.min(1, player.noise / 18));
     ui.noise.textContent = player.hidden ? 'HIDDEN' : player.noise === 0 ? 'SILENT' : player.noise < 5 ? 'QUIET' : player.noise < 10 ? 'HEARD' : 'LOUD';
+    ui.light.textContent = nightK > 0.5 && !player.hidden ? (player.lit ? 'IN LIGHT' : 'IN SHADOW') : '';
+    ui.light.classList.toggle('lit', player.lit);
     ui.prompt.textContent = readingNote ? '[E] put the note down' : player.hidden ? '[E] come out' : describe(target());
-    ui.vignette.classList.toggle('on', chasing);
     if (paTimer > 0 && (paTimer -= dt) <= 0) ui.pa.classList.remove('show', 'voice');
   }
 
-  renderer.render(scene, camera);
+  post.render(dt, { time, chase: chasing || mode === 'dying' ? 1 : 0, fear: heartLevel, night: nightK });
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// film grain
-{
-  const c = document.createElement('canvas');
-  c.width = c.height = 160;
-  const g = c.getContext('2d');
-  const img = g.createImageData(160, 160);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = Math.random() * 255;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  g.putImageData(img, 0, 0);
-  ui.grain.style.backgroundImage = `url(${c.toDataURL()})`;
-}
-
 // test hooks for screenshots and automated checks
 window.__game = {
-  start() { sound.init(); setMode('play'); },
-  setNight(v) { night = v; phaseT = 0; nightK = v ? 1 : 0; },
+  start() { sound.init(); setMode('play'); saveCheckpoint(); },
+  setNight(v) { night = v; phaseT = 0; nightK = v ? 1 : 0; if (v) wakeMannequins(); },
   setPhase(t) { phaseT = t; },
-  player, staff: () => staff, world, interact, target, hide, unhide,
-  clearStaff() { for (const s of staff) s.remove(); staff = []; },
+  player, staff: () => staff, mannequins: allMannequins, world, interact, target, hide, unhide, throwItem, retryDay,
+  clearStaff() { for (const s of staff) { s.hum?.stop(); s.remove(); } staff = []; },
   spawnAt(x, z, kind) { const s = new Staff(scene, x, z, kind); staff.push(s); return s; },
+  spawnMannequin(x, z) {
+    const m = new Mannequin(scene, { x, z, yaw: 0 }, Math.random);
+    const c = world.chunkAt(x, z); (c.mqs ||= []).push(m); m.alive = true; return m;
+  },
   openExit, state: () => ({ mode, night, dayNum, nightsSurvived, finale }),
+  camera,
 };

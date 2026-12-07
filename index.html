@@ -7,7 +7,7 @@
 </head>
 <body>
   <div id="app"></div>
-  <div id="grain"></div>
+  <div id="flashout"></div>
 
   <div id="hud" hidden>
     <div id="hide-mask" hidden></div>
@@ -22,11 +22,14 @@
       <label>STAMINA<div class="bar"><div id="stamina"></div></div></label>
       <label>FLASHLIGHT<div class="bar"><div id="battery"></div></div></label>
     </div>
-    <div id="noise">SILENT</div>
+    <div id="status">
+      <div id="carry"></div>
+      <div id="light"></div>
+      <div id="noise">SILENT</div>
+    </div>
     <div id="crosshair"></div>
     <div id="prompt"></div>
     <div id="pa"></div>
-    <div id="vignette"></div>
     <div id="note" hidden>
       <div class="paper">
         <div id="note-count"></div>
@@ -39,8 +42,8 @@
     <h1>FLATPACK</h1>
     <p class="tag">You only came in for a lamp.</p>
     <p class="hint">The store has no exit. The staff are helpful while it is open.<br />
-      When it closes, hide, keep quiet and keep eating. Survive five nights.</p>
-    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight</p>
+      When it closes, hide, keep quiet, keep eating, and never look away from the mannequins. Survive five nights.</p>
+    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; Mouse look &middot; E use / hide &middot; F flashlight &middot; G or right click throw<br />Headphones recommended.</p>
     <p class="go">Click to enter the store</p>
     <p id="best"></p>
   </div>
@@ -51,15 +54,20 @@
       <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05" /></label>
       <label>Volume <input id="vol" type="range" min="0" max="1.5" step="0.05" /></label>
     </div>
-    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight<br />
-      Running is loud. Light carries. Low furniture hides you when you crouch.</p>
+    <p class="controls">WASD move &middot; Shift run &middot; C crouch &middot; E use / hide &middot; F flashlight &middot; G throw<br />
+      Running is loud. Light carries, and the lights that still work give you away. Clerks can't see behind them.<br />
+      Low furniture hides you when you crouch. Mannequins only move when nothing is looking at them.</p>
     <button id="resume" class="go">Keep shopping</button>
   </div>
 
   <div id="death" class="screen" hidden>
     <h2 id="death-text">THE STORE IS CLOSED</h2>
     <p id="death-sub"></p>
-    <p class="go">Click to try again</p>
+    <div class="buttons">
+      <button id="retry" class="go">Try this day again</button>
+      <button id="newgame" class="go">New game</button>
+    </div>
+    <p class="controls">R to retry</p>
   </div>
 
   <div id="win" class="screen" hidden>
