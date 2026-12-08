@@ -1404,6 +1404,18 @@ export class World {
       const vv = v + (a && b ? 0.4 : 0);
       if (vv < bd) { bd = vv; best = this.cellPos(ni, nj); }
     }
+    // stood somewhere the map counts as blocked (just up from a chair, say): head for the nearest open square
+    if (!best && here < 0) {
+      for (let r = 2; r <= 5 && !best; r++) {
+        let bdd = 1e9;
+        for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+          if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue;
+          const ni = i + a, nj = j + b; if (ni < 0 || nj < 0 || ni >= GW || nj >= GH) continue;
+          const v = f[ni + nj * GW]; if (v < 0) continue;
+          const dd = a * a + b * b + v * 0.05; if (dd < bdd) { bdd = dd; best = this.cellPos(ni, nj); }
+        }
+      }
+    }
     return { here, next: best };
   }
 

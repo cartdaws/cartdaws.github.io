@@ -244,6 +244,19 @@ function legDrop(t, s, f) {
   return THIGH * Math.cos(t) + SHIN * Math.cos(t + s) + Math.max(SOLE * Math.cos(u) - 0.08 * Math.sin(u), SOLE * Math.cos(u) + 0.17 * Math.sin(u));
 }
 const set = (o, x = 0, y = 0, z = 0) => o.rotation.set(x, y, z);
+const ease = (u) => { u = u < 0 ? 0 : u > 1 ? 1 : u; return u * u * (3 - 2 * u); };
+// one pose part way to another (s: 0 all a, 1 all b)
+const MIX = new Float32Array(40);
+function poseMix(p, a, b, s, ta, tb) {
+  const B = p.blendB || (p.blendB = bonesOf(p.J));
+  pose(p, a, ta);
+  for (let i = 0; i < B.length; i++) { const r = B[i].rotation; MIX[i * 3] = r.x; MIX[i * 3 + 1] = r.y; MIX[i * 3 + 2] = r.z; }
+  const hy = p.J.hips.position.y;
+  pose(p, b, tb ?? ta);
+  for (let i = 0; i < B.length; i++) { const r = B[i].rotation; r.x = MIX[i * 3] + (r.x - MIX[i * 3]) * s; r.y = MIX[i * 3 + 1] + (r.y - MIX[i * 3 + 1]) * s; r.z = MIX[i * 3 + 2] + (r.z - MIX[i * 3 + 2]) * s; }
+  p.J.hips.position.y = hy + (p.J.hips.position.y - hy) * s;
+}
+const bonesOf = (J) => [J.hips, J.torso, J.head, J.LA.up, J.LA.fore, J.RA.up, J.RA.fore, J.L.thigh, J.L.shin, J.L.foot, J.R.thigh, J.R.shin, J.R.foot];
 
 // the body under everything else: legs, hips and a resting upper body
 function pose(p, kind, t = 0) {
@@ -294,7 +307,9 @@ function pose(p, kind, t = 0) {
     if (strap) {
       for (const L of [J.L, J.R]) { set(L.thigh, -1.57); set(L.shin, 0.6); set(L.foot, 0); }
     } else {
-      const phi = 1.42, D = SIT_HIP - 0.04 + p.seatDrop / J.h;
+      // shins nearly upright with the feet just ahead of the knees; the thigh tips up or down to suit the seat height
+      const D = SIT_HIP - 0.04 + p.seatDrop / J.h;
+      const phi = Math.acos(Math.max(-0.3, Math.min(0.35, (D - SOLE - SHIN * Math.cos(0.2)) / THIGH)));
       const c = Math.max(-1, Math.min(1, (D - THIGH * Math.cos(phi) - SOLE) / SHIN)), th = -Math.acos(c);
       for (const [L, s] of [[J.L, 1], [J.R, -1]]) { set(L.thigh, -phi, s * 0.06, 0); set(L.shin, th + phi); set(L.foot, -th); }
     }
@@ -388,13 +403,21 @@ export class Person {
     this.J.flame.visible = this.prop === 'candle';
   }
   // an arm or head movement, for dur seconds (or until another one starts)
-  gesture(name, dur = 2.5) { if (this.gest !== name) { this.gestPrev = this.gest; this.gestT = 0; } this.gest = name; this.gestEnd = dur; }
+  gesture(name, dur = 2.5) { if (this.gest !== name) { if (this.gest) { this.gestPrev = this.gest; this.gestPrevT = this.gestT; this.gestPrevW = this.gestW || 1; } this.gestT = 0; } this.gest = name; this.gestEnd = dur; }
   say(sec) { this.talkT = sec; }
   place(y = null) {
     const ty = y ?? this.y;
     // sitting down or getting up glides the body over, rather than jumping
-    if (this.vx === undefined || Math.hypot(this.x - this.vx, this.z - this.vz) > 2.5) { this.vx = this.x; this.vz = this.z; this.vy = ty; this.vyaw = this.yaw; }
-    if (this.glide > 0) {
+    if (this.vx === undefined || (!this.tr && Math.hypot(this.x - this.vx, this.z - this.vz) > 2.5)) { this.vx = this.x; this.vz = this.z; this.vy = ty; this.vyaw = this.yaw; }
+    const tr = this.tr;
+    if (tr) {
+      // sitting down: turn round on the spot, then lower back onto the seat. Getting up: lean, rise and step out
+      const u = Math.min(1, tr.t / tr.dur);
+      const m = tr.up ? ease(u / 0.8) : ease((u - 0.3) / 0.7), a = tr.up ? ease((u - 0.35) / 0.65) : ease(u / 0.42);
+      this.vx = tr.x0 + (this.x - tr.x0) * m; this.vz = tr.z0 + (this.z - tr.z0) * m;
+      this.vy = tr.y0 + (ty - tr.y0) * (tr.up ? ease(u / 0.7) : ease((u - 0.35) / 0.6));
+      let d = this.yaw - tr.yaw0; d = Math.atan2(Math.sin(d), Math.cos(d)); this.vyaw = tr.yaw0 + d * a;
+    } else if (this.glide > 0) {
       const k = Math.min(1, (this._dt || 0.016) * 8);
       this.vx += (this.x - this.vx) * k; this.vz += (this.z - this.vz) * k; this.vy += (ty - this.vy) * k;
       let d = this.yaw - this.vyaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.vyaw += d * k;
@@ -455,7 +478,31 @@ export class Person {
   }
   follow(f, dt, speed, ctx) { return this.route(f, dt, speed, ctx); }
   // sit on a seat whose top is at y
-  sitAt(x, z, yaw, y, kind = 'sit') { this.glide = 0.55; this.x = x; this.z = z; this.yaw = yaw; this.sitY = y; this.seatDrop = y - this.world.groundY(x, z); this.place(y); this.sitKind = kind; }
+  sitAt(x, z, yaw, y, kind = 'sit') {
+    const w = this.world, from = this.vx === undefined ? null : [this.vx, this.vz, this.vy, this.vyaw];
+    this.glide = 0; this.x = x; this.z = z; this.yaw = yaw; this.sitY = y; this.seatDrop = y - w.groundY(x, z); this.sitKind = kind;
+    this.sitAtXZ = [x, z]; this.seatFront = this.freeNear(x + Math.sin(yaw) * 0.72, z + Math.cos(yaw) * 0.72);
+    // (from close by, they turn and sit; from far off (after loading) they're simply there)
+    this.tr = from && this.g.visible && Math.hypot(from[0] - x, from[1] - z) < 1.9 ? { up: false, t: 0, dur: 0.95, x0: from[0], z0: from[1], y0: from[2], yaw0: from[3], kind } : null;
+    this.place(y);
+  }
+  // getting up out of a seat: step out in front of it (never stay inside the chair), and rise there
+  standUp() {
+    const w = this.world;
+    let fx = this.x, fz = this.z;
+    if (this.seatFront && this.sitAtXZ && Math.hypot(fx - this.sitAtXZ[0], fz - this.sitAtXZ[1]) < 0.08) [fx, fz] = this.seatFront;
+    [fx, fz] = this.freeNear(fx, fz);
+    this.x = fx; this.z = fz; this.y = w.groundY(fx, fz); this.cur = 0; this.aim = null;
+    const kind = this.lastSitKind || 'sit';
+    this.tr = this.g.visible && this.vx !== undefined && Math.hypot(fx - this.vx, fz - this.vz) < 1.9 ? { up: true, t: 0, dur: 0.85, x0: this.vx, z0: this.vz, y0: this.vy, yaw0: this.vyaw, kind } : null;
+    this.sitAtXZ = null;
+  }
+  // the nearest spot to stand on, clear of furniture
+  freeNear(x, z, r = 0.22) {
+    const w = this.world; if (w.free(x, z, r)) return [x, z];
+    for (let d = 0.12; d < 1.8; d += 0.12) for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d; if (w.free(px, pz, r)) return [px, pz]; }
+    return [x, z];
+  }
 
   // one task from the plan; true when it's done
   runTask(k, dt, ctx) {
@@ -517,7 +564,9 @@ export class Person {
     this.t += dt; this._dt = dt; this.glide = (this.glide || 0) - dt;
     const w = this.world;
     this.moving = false; this.running = false; this.base = null; this.seated = false; this.bumped = false;
-    switch (this.state) {
+    if (this.tr) { this.tr.t += dt; if (this.tr.t >= this.tr.dur) this.tr = null; }
+    const rising = this.tr && this.tr.up && this.state !== 'carried';
+    if (!rising) switch (this.state) {
       case 'life': {
         if (!this.task && this.plan.length) { this.task = this.plan.shift(); this.task.t = 0; }
         if (this.task && this.runTask(this.task, dt, ctx)) { const k = this.task; this.task = null; k.done?.(this, k); }
@@ -552,8 +601,10 @@ export class Person {
       case 'seated': case 'waiting': case 'body': break;
     }
     this.fleeing = this.state === 'escape';
-    const sitting = this.state === 'seated' || this.state === 'waiting' || this.state === 'body' || this.seated;
-    if (this.wasSitting && !sitting) { this.glide = 0.5; this.y = w.groundY(this.x, this.z); }
+    const sitting = !rising && (this.state === 'seated' || this.state === 'waiting' || this.state === 'body' || this.seated);
+    if (sitting) this.lastSitKind = this.base === 'swing' ? 'swing' : this.state === 'seated' ? this.sitKind || 'strap' : this.state === 'body' ? 'dead' : 'sit';
+    if (this.wasSitting && !sitting && !rising && this.state !== 'carried' && !this.dead && this.lastSitKind !== 'swing') this.standUp();
+    else if (this.wasSitting && !sitting) { this.glide = 0.5; this.y = w.groundY(this.x, this.z); }
     this.wasSitting = sitting;
     if (!sitting) { const gy = w.groundY(this.x, this.z); this.y += (gy - this.y) * Math.min(1, dt * 12); }
     this.place(sitting ? this.sitY : this.y);
@@ -572,10 +623,25 @@ export class Person {
     // turning on the spot takes a few little steps
     let dy = this.yaw - (this.lastYaw ?? this.yaw); dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.lastYaw = this.yaw;
     this.turnRate = (this.turnRate || 0) * 0.85 + Math.abs(dy) / Math.max(dt, 1e-3) * 0.15;
-    if (base === 'stand' && this.turnRate > 1.4) { base = 'walk'; this.stride = 0.35; this.walkT += dt * 5; }
+    this.turning = base === 'stand' && this.turnRate > (this.turning ? 0.7 : 1.4);
+    if (this.turning) { base = 'walk'; this.stride = 0.35; this.walkT += dt * 5; }
     else if (base === 'walk' || base === 'run') { this.stride = Math.max(0.45, Math.min(1.15, this.cur / 1.25)); this.walkT += dt * Math.max(0.6, this.cur) * (base === 'run' ? 2.6 : 4.2) / J.h; }
-    if (base === 'walk' || base === 'run') pose(this, base, this.walkT); else pose(this, base, t);
-    if (base !== this.lastBase) { this.blendT = this.lastBase === 'walk' && base === 'stand' ? 0.3 : 0.5; this.lastBase = base; }
+    const tr = this.tr;
+    if (tr) {
+      // standing <-> sitting: part way between the two, leaning forward over the knees in the middle
+      const u = Math.min(1, tr.t / tr.dur), sk = tr.kind === 'dead' ? 'strap' : tr.kind || 'sit';
+      const s = tr.up ? 1 - ease(u / 0.85) : ease((u - 0.32) / 0.62);
+      // (turning round first takes a couple of small steps)
+      let d = this.yaw - tr.yaw0; d = Math.atan2(Math.sin(d), Math.cos(d));
+      const turning = !tr.up && u < 0.4 && Math.abs(d) > 0.6;
+      if (turning) { this.stride = 0.3; this.walkT += dt * 6; }
+      poseMix(this, turning ? 'walk' : 'stand', sk, s, turning ? this.walkT : t, t);
+      const b = Math.sin(Math.PI * s) * (tr.up ? 1 : 0.85);
+      J.hips.rotation.x += 0.3 * b; J.torso.rotation.x += 0.42 * b; J.head.rotation.x -= 0.45 * b;
+      for (const A of [J.LA, J.RA]) { A.up.rotation.x -= 0.55 * b; A.fore.rotation.x -= 0.45 * b; }
+      base = 'trans'; this.blendT = 0;
+    } else if (base === 'walk' || base === 'run') pose(this, base, this.walkT); else pose(this, base, t);
+    if (base !== this.lastBase) { this.blendT = this.lastBase === 'trans' ? 0.15 : (this.lastBase === 'walk' || this.lastBase === 'run') && base === 'stand' ? 0.3 : base === 'walk' && this.lastBase === 'stand' ? 0.22 : 0.5; this.lastBase = base; }
     if (this.dead) { this.blend(dt); return; }
     // the arms hold whatever they're holding
     let w = 1;
@@ -589,12 +655,17 @@ export class Person {
     else if (hold === 'read' && !this.gest) GESTURES.read(J, t, T);
     if (this.squirmAtDoor) { J.torso.rotation.z = Math.sin(t * 9) * 0.15; J.LA.up.rotation.x = J.RA.up.rotation.x = -2.2 + Math.sin(t * 11) * 0.3; }
     // a gesture, easing in and out
+    if (this.gestPrev) {
+      // (the one before, fading out under the new one)
+      this.gestPrevT += dt; const fo = this.gest ? 1 - Math.min(1, this.gestT / 0.35) : 0;
+      if (fo <= 0) this.gestPrev = null; else { w = fo * this.gestPrevW; const fn = GESTURES[this.gestPrev]; if (fn) fn(J, this.gestPrevT, T); w = 1; }
+    }
     if (this.gest) {
       this.gestT += dt;
-      const fadeOut = this.gestEnd !== Infinity && this.gestT > this.gestEnd ? Math.max(0, 1 - (this.gestT - this.gestEnd) / 0.35) : 1;
-      w = Math.min(1, this.gestT / 0.3) * fadeOut;
+      const fadeOut = this.gestEnd !== Infinity && this.gestT > this.gestEnd ? Math.max(0, 1 - (this.gestT - this.gestEnd) / 0.4) : 1;
+      const k = Math.min(1, this.gestT / 0.35); w = k * k * (3 - 2 * k) * fadeOut; this.gestW = w;
       const fn = GESTURES[this.gest]; if (fn) fn(J, this.gestT, T);
-      if (fadeOut <= 0) this.gest = null;
+      if (fadeOut <= 0) { this.gest = null; this.gestPrev = null; }
       w = 1;
     }
     // drained ones stoop
@@ -647,11 +718,11 @@ export class Person {
 // slowly for a moment when someone changes what they're doing (sitting down, stopping, getting up)
 Person.prototype.blend = function (dt) {
   const J = this.J;
-  const B = this.blendB || (this.blendB = [J.hips, J.torso, J.head, J.LA.up, J.LA.fore, J.RA.up, J.RA.fore, J.L.thigh, J.L.shin, J.L.foot, J.R.thigh, J.R.shin, J.R.foot]);
+  const B = this.blendB || (this.blendB = bonesOf(J));
   const P = this.prevRot;
   if (!P) { this.prevRot = new Float32Array(B.length * 3 + 1); B.forEach((b, i) => { this.prevRot[i * 3] = b.rotation.x; this.prevRot[i * 3 + 1] = b.rotation.y; this.prevRot[i * 3 + 2] = b.rotation.z; }); this.prevRot[B.length * 3] = J.hips.position.y; return; }
   this.blendT = (this.blendT || 0) - dt;
-  const k = 1 - Math.exp(-(this.blendT > 0 ? 7 : 38) * dt);
+  const k = 1 - Math.exp(-(this.tr ? 16 : this.blendT > 0 ? 7 : 38) * dt);
   for (let i = 0; i < B.length; i++) {
     const r = B[i].rotation, j = i * 3;
     r.x = P[j] += (r.x - P[j]) * k; r.y = P[j + 1] += (r.y - P[j + 1]) * k; r.z = P[j + 2] += (r.z - P[j + 2]) * k;

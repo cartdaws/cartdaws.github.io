@@ -655,9 +655,9 @@ export class CanvasRenderer {
       bucketSort(order, ngEnd, no, D, this, false);
       if (!no || this.dbgSkip === g) continue;
       if (g && g < 5) { const rc = rects[g - 1]; ctx.save(); ctx.beginPath(); ctx.rect(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0); ctx.clip(); this._clip = [rc.x0, rc.y0, rc.x1, rc.y1]; } else this._clip = [0, 0, W, H];
-      this.paint(ctx, order, 0, ngEnd);
-      if (!g && sky && fog && fogN < 1e8) this.groundFog(ctx, W, H, f, cy, CW, fogN, fogF, fogS);
-      this.paint(ctx, order, ngEnd, no);
+      // the far ground fades into the haze, under the walls and everything else (indoors there's no far ground to fade)
+      if (!g && sky && fog && fogN < 1e8 && camCell <= 0) { this.paint(ctx, order, 0, nw0); this.groundFog(ctx, W, H, f, cy, CW, fogN, fogF, fogS); this.paint(ctx, order, nw0, no); }
+      else this.paint(ctx, order, 0, no);
       if (g && g < 5) ctx.restore();
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';

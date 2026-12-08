@@ -1,5 +1,6 @@
 // Everything audible, synthesised: a cheerful little tune, the hum of the chairs,
 // the wind outside, and the noises things make.
+const TUNE = [72, 76, 79, 76, 77, 74, 72, 0, 74, 77, 81, 79, 76, 72, 74, 0, 72, 76, 79, 84, 81, 79, 77, 0, 76, 74, 72, 74, 76, 72, 72, 0];
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.9; this.act = 1; this.next = 0; this.step = 0; this.mode = 'hub'; }
 
@@ -38,7 +39,7 @@ export class Audio {
   setMode(m) {
     this.mode = m; if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.drone.gain.setTargetAtTime(m === 'floor' ? 0.5 : 0, t, 1.2);
+    this.drone.gain.setTargetAtTime(m === 'floor' ? (this.act >= 3 ? 0.26 : 0.5) : 0, t, 1.2);
     this.music.gain.setTargetAtTime(m === 'floor' ? (this.act >= 3 ? 0.45 : 0.12) : 0.5, t, 1.2);
   }
   at() { return this.ctx ? this.ctx.currentTime : 0; }
@@ -60,20 +61,76 @@ export class Audio {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.next < now - 1) this.next = now;
-    const tune = [72, 76, 79, 76, 77, 74, 72, 0, 74, 77, 81, 79, 76, 72, 74, 0, 72, 76, 79, 84, 81, 79, 77, 0, 76, 74, 72, 74, 76, 72, 72, 0];
-    const tempo = this.act === 1 ? 0.33 : this.act === 2 ? 0.5 : 0.18;
+    if (this.act >= 3) { this.grim(now, night); return; }
+    if (this.pad) this.pad.gain.setTargetAtTime(0, now, 1.5);
+    const tune = TUNE, tempo = this.act === 1 ? 0.33 : 0.5;
     while (this.next < now + 0.3) {
       const i = this.step % tune.length;
       const sour = this.act === 2 ? (Math.random() - 0.5) * 0.7 - 0.3 * (Math.floor(this.step / 16) % 3) : 0;
       if (tune[i]) {
-        const f = 440 * 2 ** ((tune[i] - 69 + sour - (this.act >= 3 ? 12 : 0)) / 12);
-        this.tone(f, this.next, this.act >= 3 ? 0.2 : 1.1, 0.05 * (night ? 0.6 : 1), this.act >= 3 ? 'square' : 'sine', this.music);
-        if (this.act < 3) this.tone(f * 2, this.next, 0.5, 0.012, 'sine', this.music);
+        const f = 440 * 2 ** ((tune[i] - 69 + sour) / 12);
+        this.tone(f, this.next, 1.1, 0.05 * (night ? 0.6 : 1), 'sine', this.music);
+        this.tone(f * 2, this.next, 0.5, 0.012, 'sine', this.music);
       }
-      if (this.act >= 3) { if (i % 4 === 0) this.tone(65, this.next, 0.3, 0.45, 'sine', this.music, 0.4); if (i % 4 === 2) this.noise(this.next, 0.1, 0.12, 3000, 0.8); }
-      else if (i % 4 === 0) this.tone(440 * 2 ** (([48, 53, 55, 48][Math.floor(i / 8) % 4] - 69 + sour) / 12), this.next, 1.4, 0.035, 'triangle', this.music);
+      if (i % 4 === 0) this.tone(440 * 2 ** (([48, 53, 55, 48][Math.floor(i / 8) % 4] - 69 + sour) / 12), this.next, 1.4, 0.035, 'triangle', this.music);
       this.next += tempo; this.step++;
     }
+  }
+  // the last act: a low, sour hum that breathes; the jingle on a music box that's running down; and now and then
+  // something else (a heartbeat, strings scraping high up, whispering, a groan of metal, something rushing closer)
+  grim(now, night) {
+    const c = this.ctx, v = night ? 0.8 : 1;
+    if (!this.pad) {
+      const g = this.pad = c.createGain(); g.gain.value = 0; g.connect(this.music);
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 340; lp.Q.value = 5; lp.connect(g);
+      const lfo = c.createOscillator(); lfo.frequency.value = 0.06; const lg = c.createGain(); lg.gain.value = 210; lfo.connect(lg).connect(lp.frequency); lfo.start();
+      // D, a fifth that isn't (G sharp), and E flat high above: nothing settles
+      for (const [f, type, gv] of [[36.7, 'sawtooth', 0.09], [37.15, 'sawtooth', 0.08], [51.9, 'sawtooth', 0.06], [73.4, 'triangle', 0.07], [155.6, 'triangle', 0.035], [103.8, 'sine', 0.05]]) {
+        const o = c.createOscillator(); o.type = type; o.frequency.value = f; const og = c.createGain(); og.gain.value = gv; o.connect(og).connect(lp); o.start();
+      }
+      // a thin high whine that wavers
+      const hi = c.createOscillator(); hi.type = 'sine'; hi.frequency.value = 1244.5; const hv = c.createOscillator(); hv.frequency.value = 0.31; const hvg = c.createGain(); hvg.gain.value = 9; hv.connect(hvg).connect(hi.frequency); hv.start();
+      const hg = c.createGain(); hg.gain.value = 0.0; hi.connect(hg).connect(g); hi.start(); this.whine = hg;
+      const wl = c.createOscillator(); wl.frequency.value = 0.045; const wg = c.createGain(); wg.gain.value = 0.006; wl.connect(wg).connect(hg.gain); wl.start();
+      this.evT = now + 4; this.boxRest = 0;
+    }
+    this.pad.gain.setTargetAtTime(0.75 * v, now, 2.5);
+    // the music box: slow, dragging, sinking out of tune, notes missing; it slows to a stop, rests, starts again
+    const tune = TUNE;
+    while (this.next < now + 0.4) {
+      const i = this.step % tune.length;
+      if (i === 0 && this.boxRest > 0) { this.next += this.boxRest; this.boxRest = 0; continue; }
+      if (tune[i] && Math.random() > 0.2) {
+        const sink = -0.25 - (i / tune.length) * 0.9 - Math.random() * 0.25, f = 440 * 2 ** ((tune[i] - 69 + sink) / 12);
+        this.box(f, this.next, 0.05 * v);
+        if (Math.random() < 0.18) this.box(f * 1.0595, this.next + 0.02, 0.02 * v); // a wrong note under it
+      }
+      if (i % 8 === 0) this.tone(440 * 2 ** (([38, 37, 38, 44][Math.floor(i / 8) % 4] - 69) / 12), this.next, 3.5, 0.07 * v, 'triangle', this.music, 0.97);
+      const drag = 1 + (i / tune.length) * 1.1 + Math.sin(this.step * 0.37) * 0.12;
+      this.next += 0.5 * drag; this.step++;
+      if (this.step % tune.length === 0) this.boxRest = 3 + Math.random() * 4;
+    }
+    // something else, every so often
+    if (now > this.evT) {
+      const t = now + 0.1, r = Math.random();
+      if (r < 0.24) { for (let k = 0; k < 3; k++) { this.tone(52, t + k * 1.05, 0.3, 0.55 * v, 'sine', this.music, 0.55); this.tone(46, t + k * 1.05 + 0.27, 0.32, 0.4 * v, 'sine', this.music, 0.55); } }
+      else if (r < 0.42) { const f = 1400 + Math.random() * 900; this.swell([f, f * 1.059, f * 1.122], t, 4.5, 0.03 * v, 'sawtooth', 3200, 2, Math.random() < 0.5 ? 0.94 : 1.05); }
+      else if (r < 0.58) { for (let k = 0; k < 9; k++) this.noise(t + k * 0.13 + Math.random() * 0.05, 0.07 + Math.random() * 0.12, 0.05 * v, 900 + Math.random() * 1900, 6, 'bandpass', 0.02); }
+      else if (r < 0.72) { this.swell([72, 72 * 1.03], t, 3.2, 0.12 * v, 'sawtooth', 420, 9, 0.72); this.noise(t, 3.0, 0.06 * v, 260, 14, 'bandpass', 0.8); }
+      else if (r < 0.86) { const s2 = c.createBufferSource(); s2.buffer = this.noiseBuf; s2.loop = true; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.4; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(2600, t + 2.6); const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16 * v, t + 2.6); g.gain.setValueAtTime(0.0001, t + 2.62); s2.connect(f).connect(g).connect(this.music); s2.start(t); s2.stop(t + 2.7); }
+      else { for (const f of [55, 58.3, 77.8, 82.4]) this.tone(f, t, 4, 0.16 * v, 'triangle', this.music, 0.92); this.noise(t, 0.4, 0.3 * v, 160, 0.8, 'lowpass', 0.004); }
+      this.evT = now + 5 + Math.random() * 8;
+    }
+  }
+  // a music box tine: a pure note with two out-of-tune ring tones, sagging flat as it dies
+  box(f, t, v) { this.tone(f, t, 2.4, v, 'sine', this.music, 0.982); this.tone(f * 2.76, t, 0.7, v * 0.28, 'sine', this.music, 0.99); this.tone(f * 5.4, t, 0.25, v * 0.12, 'sine', this.music); }
+  // several voices rising together and falling away (strings, a groan)
+  swell(freqs, t, dur, vol, type = 'sawtooth', ff = 1800, q = 1, slide = 1) {
+    const c = this.ctx, f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = ff; f.Q.value = q;
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.55); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    f.connect(g).connect(this.music);
+    const vib = c.createOscillator(); vib.frequency.value = 5.5; const vg = c.createGain(); vg.gain.value = 14; vib.connect(vg); vib.start(t); vib.stop(t + dur + 0.05);
+    for (const fr of freqs) { const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(fr, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(fr * slide, t + dur); vg.connect(o.detune); o.connect(f); o.start(t); o.stop(t + dur + 0.05); }
   }
 
   pick(combo = 0) { if (!this.ctx) return; const t = this.at(); this.tone(880 * 2 ** (Math.min(combo, 12) / 12), t, 0.15, 0.06, 'sine'); this.tone(1320 * 2 ** (Math.min(combo, 12) / 12), t + 0.03, 0.1, 0.03, 'sine'); }

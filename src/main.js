@@ -1252,7 +1252,7 @@ addEventListener('pagehide', save);
 
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const dt = window.__dt ?? Math.min(0.1, (now - last) / 1000); last = now; // __dt: tests can hold time still
   try { frame(dt); } catch (e) { console.error(e); }
 }
 async function boot() {
