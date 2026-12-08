@@ -193,7 +193,7 @@ export function buildScenery(w) {
         add(b, new THREE.TorusGeometry(0.075, 0.008, 4, 18), M.chrome, BB[0], BB[1], 0.05);
         for (const s2 of [-1, 1]) { const c2 = tube(BB, [BB[0] + s2 * 0.05, BB[1] - s2 * 0.15], 0.01, M.steelD, s2 * 0.06); c2.userData.k = 1; add(b, box(0.09, 0.02, 0.06), M.dark, BB[0] + s2 * 0.05, BB[1] - s2 * 0.15, s2 * 0.1); }
       }
-      w.solid(4.85, 1.6, 6.15, 2.3);
+      w.solid(4.85, 1.1, 6.15, 2.8);
     }
     mergeStatic(S);
     // a flag on a pole, at the corner of the clinic
@@ -381,7 +381,7 @@ export function buildScenery(w) {
       const wg = wp.list.length ? wp.mesh(mat).geometry : null;
       for (const sx of bus ? [-1.75, 1.75] : [-0.64, 0.64]) for (const s of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sx, R, s * (Wd / 2 - 0.02)); g.add(piv); if (wg) piv.add(new THREE.Mesh(wg, mat)); wheels.push(piv); }
       g.visible = false; w.townG.add(g);
-      return { g, mat, lights, wheels, R, L, bus, on: false, wait: 1 + k * 3.5 + rnd() * 3, x: 0, v: 0, vmax: bus ? 5.5 : 7 + rnd() * 2.5, dir: 1, lane: 9.05, stop: 0, stopped: false };
+      return { g, mat, lights, wheels, R, L, Wd, bus, on: false, wait: 1 + k * 3.5 + rnd() * 3, x: 0, v: 0, vmax: bus ? 5.5 : 7 + rnd() * 2.5, dir: 1, lane: 9.05, stop: 0, stopped: false };
     };
     sc.cars.push(make(0xe0607a, false, 0), make(0x7ac4c0, false, 1), make(0xffd860, false, 2), make(0xffb050, true, 3));
     sc.cars[1].dir = -1; sc.cars[3].dir = -1;

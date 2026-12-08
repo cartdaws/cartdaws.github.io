@@ -30,7 +30,20 @@ function load() {
     const d = JSON.parse(store.get(KEY)); if (!d) return base;
     const s = { ...base, ...d, up: d.up || {}, flags: d.flags || {}, seen: d.seen || {} };
     s.machines = base.machines.map((m, i) => ({ ...m, ...(d.machines?.[i] || {}) }));
+    s.spin = base.spin.map((m, i) => ({ ...m, ...(d.spin?.[i] || {}) }));
+    s.still = { ...base.still, ...(d.still || {}) };
     s.flyers = d.flyers || {};
+    if (!d.spin) {
+      // (a save from before the centrifuges: things waiting in chairs go to the centrifuge, jars to the still)
+      if (s.up.machine) s.up.spinner = Math.min(3, s.up.machine);
+      if (s.act < 2) delete s.up.machine;
+      for (const m of s.machines) {
+        for (const h of [m.cur, ...m.hop]) if (h && !h.who) s.spin[0].hop.push({ k: h.k });
+        if (m.cur && !m.cur.who) m.cur = null;
+        m.hop = m.hop.filter((h) => h.who);
+        if (m.tank.n && !m.tank.joy && !m.tank.soul) { s.still.ready += m.tank.sp; m.tank = { n: 0, sp: 0, joy: 0, soul: 0 }; }
+      }
+    }
     return s;
   } catch { return base; }
 }
@@ -511,12 +524,16 @@ $('planbtn').addEventListener('click', () => { if (busy) return; if ($('board').
 
 function applyBuy(id) {
   const l = E.lvl(s, id);
-  if (id === 'machine') { log('A new chair is ready in the back room.', 'good', 6); const w = mach(E.chairs(s) - 1); if (w) setTimeout(() => world.popIn(w.g, 0.1), 50); }
+  if (id === 'machine') log('A new chair is ready in the back room.', 'good', 6);
+  if (id === 'spinner') log('A new centrifuge is spinning up in the back room.', 'good', 6);
+  if (id === 'still' && l === 1) log('The still bubbles away faster now.', 'good', 6);
+  if (id === 'bottler') log('The still bottles its own sparkle now. No more carrying bottles!', 'good', 8);
+  if (id === 'waiting') log('Two more seats are ready in reception.', 'good', 6);
   if (id === 'garden' && l === 1) log('Two flower beds are out front. Plant something in them!', 'good', 8);
   if (id === 'helper' && l === 1) log('A little tin helper is waiting by the donation box. It\'ll tidy up the town for you.', 'good', 8);
   if (id === 'self' && l === 1) log('The test chair is set up in the back room. Just a little tingle.', 'good', 8);
   if (id === 'chute' && l === 1) log('The drop chute is in reception, by the door to the back.', 'good', 7);
-  if (id === 'pipes' && l === 1) log('Copper pipes now run from every chair to the big jar in reception.', 'good', 7);
+  if (id === 'pipes' && l === 1) log('Copper pipes now run from every centrifuge to the still. No more carrying jars!', 'good', 7);
   if (id === 'box' && l === 1) log('There\'s a donation box outside the front door now.', 'good', 7);
   if (id === 'furnace') log('The old boiler in the back room is lit.', 'bad', 7);
   if (id === 'invite') log(`You can invite people you meet in town now. ${input.device === 'touch' ? 'Tap them' : `Look at them and ${ctl().use}`}.`, 'good', 8);
@@ -529,8 +546,17 @@ function applyBuy(id) {
 let shownOnce = false;
 function showBought() {
   if (!world) return;
-  const want = { testChair: E.stat(s, 'self') > 0, chute: E.stat(s, 'chute') > 0, reservoir: E.stat(s, 'pipes') > 0, furnace: s.act >= 3, donation: E.stat(s, 'box') > 0, van: E.canMove(s) };
-  for (const [k, v] of Object.entries(want)) { const o = world[k]; if (v && !o.visible && shownOnce) world.popIn(o, 0.05); o.visible = v; }
+  const want = { testChair: E.stat(s, 'self') > 0, chute: E.stat(s, 'chute') > 0, stillPipes: E.stat(s, 'pipes') > 0, furnace: s.act >= 3, donation: E.stat(s, 'box') > 0, van: E.canMove(s) };
+  let changed = false;
+  const show = (o, v, d = 0.05) => { if (o.visible === v) return; if (v && shownOnce) world.popIn(o, d); o.visible = v; changed = true; };
+  for (const [k, v] of Object.entries(want)) show(world[k], v);
+  // only the chairs you've bought are in the back room, and only the seats you've bought in reception
+  const nc = E.chairs(s), nw = E.stat(s, 'waiting');
+  world.machines.forEach((m, i) => show(m.g, i < nc, 0.1));
+  world.spinners.forEach((m, i) => show(m.g, i < E.spins(s), 0.1));
+  world.seats.forEach((st, i) => { if (st.g && (i - 4) % 2 === 0) show(st.g, i < nw, 0.05); });
+  // (what's there to bump into has changed: work out the ways round again)
+  if (changed) world.regrid();
   world.setBeds(E.beds(s), s.beds, shownOnce);
   shownOnce = true;
   if (world.van.visible && !s.seen['van' + s.town]) { s.seen['van' + s.town] = 1; log('A moving van is parked on the road outside. The clinic can move to a new town whenever you like.', s.act >= 3 ? 'bad' : 'good', 10); }
@@ -609,6 +635,8 @@ const PROMPT = {
   furnace: () => (carryBody ? `Put ${carryBody.name} in` : 'The boiler is warm'),
   van: () => `Move the clinic (+${E.findingsFor(s)} findings)`,
   machine: (h) => machinePrompt(h.i),
+  spinner: (h) => spinnerPrompt(h.i),
+  still: () => stillPrompt(),
   bed: (h) => bedPrompt(h.i),
   helper: () => (helper.boost > 0 ? 'Your helper (wound up!)' : `Wind up your helper${helper.carry.length ? ` (${helper.carry.length} found)` : ''}`),
 };
@@ -697,8 +725,8 @@ function machinePrompt(i) {
   if (m.tank.n) parts.push(`Empty the jar (${m.tank.n})`);
   const f = followers();
   if (f.length && !personIn(m)) parts.push(`Seat ${f[0].name}`);
-  else if (s.carry.length && itemsWaiting(m) < E.stat(s, 'hopper') + (m.cur ? 0 : 1)) parts.push(`Load ${ITEMS[s.carry[0]].name}`);
   if (parts.length) return parts.join(' · ');
+  if (!m.cur && s.carry.length) return 'Chairs are for people. Things go in a centrifuge';
   if (m.cur) return `${m.cur.who ? m.cur.who.name : ITEMS[m.cur.k].name}: ${Math.ceil(m.cur.dur - m.cur.t)}s${m.tank.n >= E.stat(s, 'tank') ? ' · jar full' : ''}`;
   return 'Empty chair';
 }
@@ -788,6 +816,8 @@ function use(ndc = null) {
     } break;
     case 'van': confirmBox(`Move the clinic to a new town? You keep your findings, joy and souls, and everything marked "kept". The rest of the plan, and your sparkle, stay here. (+${E.findingsFor(s)} findings)`, moveTown); break;
     case 'machine': useMachine(h.i); break;
+    case 'spinner': useSpinner(h.i); break;
+    case 'still': useStill(); break;
   }
 }
 function selfLine() {
@@ -819,14 +849,102 @@ function useMachine(i) {
     if (near) { seatPerson(near, i); followers().forEach((q, k) => { q.slot = k; }); return; }
     if (!did) { hint(`Wait for ${f[0].name} to catch up.`, 2); return; }
   }
-  const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - itemsWaiting(m);
+  if (!did && !m.cur) hint(s.carry.length ? 'Chairs are for people. Put things in a centrifuge.' : s.act >= 3 ? 'Bring someone.' : 'Bring a volunteer from reception.', 2.5);
+}
+
+// ---------------------------------------------------------------- the centrifuges and the still
+const spun = (i) => world.spinners[i];
+function spinnerPrompt(i) {
+  const m = s.spin[i], cap = E.stat(s, 'tank');
+  if (i >= E.spins(s)) return 'Not set up yet';
+  const parts = [];
+  if (m.tank.n) parts.push(m.tank.n >= cap ? 'Take the full jar' : `Take the jar (${m.tank.n}/${cap})`);
+  const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - m.hop.length;
+  if (s.carry.length && room > 0) parts.push(`Put in ${Math.min(room, s.carry.length) > 1 ? Math.min(room, s.carry.length) + ' things' : 'a ' + ITEMS[s.carry[0]].name}`);
+  if (parts.length) return parts.join(' · ');
+  if (m.cur) return `Spinning a ${ITEMS[m.cur.k].name}: ${Math.ceil(m.cur.dur - m.cur.t)}s${m.hop.length ? ` (${m.hop.length} waiting)` : ''}`;
+  if (m.tank.n >= cap) return 'Jar full';
+  return s.carry.length ? 'It\'s full up' : 'Centrifuge (empty)';
+}
+function useSpinner(i) {
+  const m = s.spin[i], w = spun(i), cap = E.stat(s, 'tank');
+  if (i >= E.spins(s)) { hint('Buy another centrifuge on the clinic plan.', 2.5); return; }
+  let did = false;
+  if (m.tank.n) {
+    const full = m.tank.n >= cap; E.takeJar(s, m); did = true; audio.pour(); job('jar');
+    world.burst(w.x - w.f * 0.0, 0.7, w.z - w.f * 0.64, TIER.sp, 10, 1.4); world.squash(w.g, 0.05); world.kick(0.4);
+    floatText({ x: w.x, y: 1.3, z: w.z - w.f * 0.64 }, full ? 'Full jar!' : 'Jar', 'small');
+    if (!s.seen.jar) { s.seen.jar = 1; log(E.stat(s, 'pipes') ? 'Carry the jar to the still in reception.' : 'Carry the jar to the still in reception, by the door. Pour it in and it turns into sparkle.', 'good', 8); }
+  }
+  const room = E.stat(s, 'hopper') + (m.cur ? 0 : 1) - m.hop.length;
   if (s.carry.length && room > 0) {
     const items = s.carry.splice(0, room); for (const k of items) m.hop.push({ k }); audio.pick(1); did = true; job('load', items.length);
-    const to = w.seatSpot.getWorldPosition(new THREE.Vector3());
-    items.forEach((k, j) => world.fly(k, 'hand', to.clone(), 0.36, () => { world.burst(to.x, to.y + 0.1, to.z, E.golden(k) ? 0xffd040 : 0xffe080, 5, 1); if (j === items.length - 1) world.squash(w.g, 0.04); }, 0.35, j * 0.07));
+    const to = new THREE.Vector3(w.funnel.x, w.funnel.y, w.funnel.z);
+    items.forEach((k, j) => world.fly(k, 'hand', to.clone(), 0.32, () => { world.burst(to.x, to.y, to.z, E.golden(k) ? 0xffd040 : 0xffe080, 5, 1); if (j === items.length - 1) world.squash(w.g, 0.04); }, 0.35, j * 0.07));
     world.kick(-0.4);
   }
-  if (!did && !m.cur) hint(s.carry.length ? 'It\'s full up.' : 'Find something to put in it.', 2);
+  if (!did) hint(s.carry.length ? (m.tank.n >= cap ? 'The jar is full. Take it first.' : 'It\'s full up. Wait for it to finish.') : 'Find things around town to put in it.', 2.5);
+}
+function stillPrompt() {
+  const st = s.still;
+  if (s.flask) return `Pour in ${s.flask.j > 1 ? s.flask.j + ' jars' : 'the jar'}`;
+  if (st.ready >= 0.5 && !E.stat(s, 'bottler')) return `Take the bottles (${fmt(st.ready)} sparkle)`;
+  if (st.q > 0.5) return 'The still is bubbling…';
+  return E.stat(s, 'bottler') ? 'Sparkle still (bottles itself)' : 'Sparkle still (bring a jar)';
+}
+const STILL = { x: -2.4, z: -5.35 };
+function useStill() {
+  const st = s.still;
+  if (s.flask) {
+    const n = s.flask.j || 1; E.pour(s); audio.pour(); audio.amber(); job('pour', n);
+    world.burst(STILL.x, 1.9, STILL.z, TIER.sp, 16, 2); world.squash(world.reservoir, 0.06); stillWob = 1;
+    floatText({ x: STILL.x, y: 2.1, z: STILL.z }, n > 1 ? `${n} jars in` : 'Glug glug', 'small');
+    if (!s.seen.pour) { s.seen.pour = 1; log(E.stat(s, 'bottler') ? 'The still will bottle it.' : 'Give it a moment. Bottles of sparkle will fill on the shelf beside it.', 'good', 7); }
+    return;
+  }
+  if (st.ready >= 0.5) {
+    const got = E.collect(s); audio.coin(2); audio.amber(); job('bottle');
+    const at = { x: STILL.x - 1.15, y: 1.0, z: STILL.z - 0.38 };
+    world.burst(at.x, at.y, at.z, TIER.sp, 14, 1.6); showGain(at, { sp: got, joy: 0, soul: 0 });
+    return;
+  }
+  hint(st.q > 0.5 ? 'Nearly ready. The bottles fill as it bubbles.' : 'Take a jar from a centrifuge and pour it in here.', 2.5);
+}
+let stillWob = 0, dropT = 0;
+function drawSpinners(dt) {
+  const n = E.spins(s), cap = E.stat(s, 'tank');
+  for (let i = 0; i < E.MAX_SPIN; i++) {
+    const m = s.spin[i], w = spun(i);
+    if (!w.g.visible) continue;
+    const lv = Math.max(0.001, Math.min(1, m.tank.n / cap));
+    w.lv = w.lv === undefined ? lv : w.lv + (lv - w.lv) * Math.min(1, dt * (lv < w.lv ? 3 : 5));
+    w.liquid.scale.y = Math.max(0.001, w.lv * 0.48); w.liquid.position.y = 0.09 + w.liquid.scale.y / 2;
+    const working = i < n && m.cur && m.tank.n < cap;
+    w.spd += ((working ? 18 : 0) - w.spd) * Math.min(1, dt * (working ? 1.6 : 0.7));
+    w.rotor.rotation.y += w.spd * dt; w.dial.rotation.y -= w.spd * dt * 0.15;
+    w.lamp.material.color.set(m.tank.n >= cap ? (Math.floor(world.time * 3) % 2 ? 0xffc040 : 0x8a6a20) : working ? 0x60e070 : 0x9aa0a0);
+    w.S.position.x = working ? Math.sin(world.time * 61 + i) * 0.003 : 0;
+    world.spinShow(i, [m.cur?.k, ...m.hop.map((h) => h.k)].filter(Boolean));
+    const it = w.items.children[0];
+    if (it && m.cur) it.scale.setScalar(0.7 * (1 - Math.min(1, m.cur.t / m.cur.dur) * 0.5));
+    if (w.spd > 1) humNear = Math.min(humNear, Math.hypot(w.x - world.player.x, w.z - world.player.z));
+  }
+}
+function drawStill(dt) {
+  const st = s.still, tot = st.q + st.ready;
+  const want = Math.min(1.4, 0.06 + Math.log10(1 + tot / 5) * 0.45);
+  stillWob = Math.max(0, stillWob - dt * 1.2);
+  const L = world.resLiquid, wb = Math.sin(world.time * 19) * stillWob * 0.05;
+  L.scale.y += (want - L.scale.y) * Math.min(1, dt * 2); L.scale.x = L.scale.z = 1 + wb;
+  L.position.y = 0.21 + L.scale.y * 0.5;
+  const on = st.q > 0.01;
+  world.stillFlame.material.color.set(on ? (Math.sin(world.time * 23) > 0 ? 0xff8a30 : 0xffa040) : 0x6a3a20);
+  // a drip from the tap while it works
+  const d = world.stillDrop;
+  if (on || d.visible) { dropT += dt * 2.2; if (dropT >= 1) { dropT = 0; d.visible = on; } d.position.y = 0.68 - dropT * dropT * 0.2; }
+  const nb = st.ready >= 0.5 ? Math.min(6, 1 + Math.floor(Math.log2(1 + st.ready / 10))) : 0;
+  world.bottles.forEach((b, k) => { const v = k < nb; if (b.visible !== v) { b.visible = v; if (v) world.popIn(b, 0, false); } });
+  if (on) humNear = Math.min(humNear, Math.hypot(STILL.x - world.player.x, STILL.z - world.player.z) + 2);
 }
 
 // ---------------------------------------------------------------- the people
@@ -912,6 +1030,14 @@ function finished(e) {
   }
 }
 
+function spinDone(e) {
+  const w = spun(e.i); if (!w?.g.visible) return;
+  world.squash(w.g, 0.05); world.burst(w.x, 1.0, w.z, e.k.includes('shroom') ? 0x9fe8ff : E.golden(e.k) ? 0xffd040 : 0xffe080, 8, 1.4);
+  if (Math.hypot(world.player.x - w.x, world.player.z - w.z) < 12) audio.drip();
+  const L = S.LINES[e.k]?.[s.act - 1]; if (L && L.length && Math.random() < 0.15) log(S.fill(S.rand(L)), '', 6);
+  const m = s.spin[e.i]; if (m.tank.n >= E.stat(s, 'tank') && !E.stat(s, 'pipes') && !s.seen.fulljar) { s.seen.fulljar = 1; log('A centrifuge jar is full. Take it to the still in reception.', 'good', 8); }
+}
+
 // ---------------------------------------------------------------- moving town
 function moveTown() {
   busy = true; input.releaseLock();
@@ -995,8 +1121,9 @@ const CHEATS = [
     ['Skip an hour away', () => { cameBack(3600); }],
   ]],
   ['Clinic', [
-    ['Finish every chair', () => { for (const m of s.machines) if (m.cur) m.cur.t = m.cur.dur; }],
-    ['Fill every jar', () => { const cap = E.stat(s, 'tank'); s.machines.forEach((m, i) => { if (i < E.chairs(s) && !m.tank.n) { m.tank.n = cap; m.tank.sp = 50 * cap; m.tank.joy = s.act >= 2 ? 2 * cap : 0; m.tank.soul = s.act >= 3 ? cap : 0; } }); }],
+    ['Finish every chair', () => { for (const m of [...s.machines, ...s.spin]) if (m.cur) m.cur.t = m.cur.dur; }],
+    ['Fill the still', () => { s.still.ready += 200 * E.stat(s, 'spMult'); }],
+    ['Fill every jar', () => { const cap = E.stat(s, 'tank'); s.spin.forEach((m, i) => { if (i < E.spins(s) && !m.tank.n) { m.tank.n = cap; m.tank.sp = 10 * cap; } }); s.machines.forEach((m, i) => { if (i < E.chairs(s) && !m.tank.n) { m.tank.n = cap; m.tank.sp = 50 * cap; m.tank.joy = s.act >= 2 ? 2 * cap : 0; m.tank.soul = s.act >= 3 ? cap : 0; } }); }],
     ['Fill pockets', () => { while (s.carry.length < bag()) s.carry.push(S.rand(['flower', 'toy', 'shroom'])); }],
     ['Send a volunteer', () => { if (s.act < 2) { hint('Nobody volunteers until the clinic starts its study.', 3); return; } arrT = 0; }],
     ['Grow the beds', () => { for (let i = 0; i < E.beds(s); i++) { if (!s.beds[i]) s.beds[i] = { k: 'flower', p: 0 }; s.beds[i].p = 1; } showBought(); }],
@@ -1040,8 +1167,9 @@ const ctl = () => CTL[input.device] || CTL.keyboard;
 function guide() {
   const g = s.seen, c = ctl();
   if (!g.g1 && !world.inside()) { g.g1 = 1; hint('Things are lying about town. Walk near them to pick them up.', 5); }
-  else if (!g.g2 && s.carry.length) { g.g2 = 1; hint(`Take them to the chair in the back room of the clinic and ${c.use}.`, 5); }
-  else if (!g.g3 && s.machines[0].tank.n) { g.g3 = 1; hint(`Empty the chair's jar (${c.key}) to collect the sparkle.`, 5); }
+  else if (!g.g2 && s.carry.length) { g.g2 = 1; hint(`Take them to the centrifuge in the back room of the clinic and ${c.use}.`, 5); }
+  else if (!g.g3 && s.spin[0].tank.n && !s.flask) { g.g3 = 1; hint(`Its jar is filling with sparkle. Take the jar (${c.key}) to the still in reception.`, 6); }
+  else if (!g.g5 && s.still.ready >= 0.5 && !E.stat(s, 'bottler')) { g.g5 = 1; hint(`Bottles of sparkle are on the shelf by the still. ${c.use === 'tap it' ? 'Tap' : 'Use'} the still to take them.`, 6); }
   else if (!g.g4 && s.sparkle >= 10) { g.g4 = 1; hint(`Spend sparkle on the clinic plan, on the wall in reception (or ${c.plan}).`, 6); }
 }
 // one line saying what to do next
@@ -1050,12 +1178,16 @@ function goalText() {
   if (carryBody) return 'Take them to the boiler at the back';
   const f = followers();
   if (f.length) return `Take ${f[0].name} to an empty chair`;
-  if (s.machines.some((m, i) => i < E.chairs(s) && m.tank.n >= E.stat(s, 'tank'))) return 'A jar is full. Empty it';
-  if (s.carry.length >= bag()) return 'Pockets full. Load a chair in the back room';
+  if (s.flask) return 'Pour the jar into the still in reception';
+  if (s.machines.some((m, i) => i < E.chairs(s) && m.tank.n >= E.stat(s, 'tank'))) return 'A chair\'s jar is full. Empty it';
+  if (s.spin.some((m, i) => i < E.spins(s) && m.tank.n >= E.stat(s, 'tank'))) return 'A centrifuge jar is full. Take it to the still';
+  if (s.still.ready >= 1 && !E.stat(s, 'bottler') && s.still.q < 0.5) return `Bottles are ready at the still (${fmt(s.still.ready)} sparkle)`;
+  if (s.carry.length >= bag()) return 'Pockets full. Load a centrifuge in the back room';
   const cheap = NODES.filter((n) => E.nodeVisible(s, n) && E.nodeUnlocked(s, n) && E.lvl(s, n.id) < n.max && n.cur !== 'findings').map((n) => [n, E.nodeCost(s, n)]).filter(([n, c]) => s[n.cur] >= c);
   if (cheap.length && s.sparkle >= 10) return 'Something on the clinic plan is ready to buy';
   if (s.act >= 2 && people.some((q) => q.state === 'waiting') && !E.stat(s, 'checkin')) return 'Someone is waiting in reception';
-  if (s.carry.length) return 'Load what you carry into a chair';
+  if (s.carry.length) return 'Put what you carry in a centrifuge';
+  if (s.spin.some((m, i) => i < E.spins(s) && m.tank.n > 0) && !E.stat(s, 'pipes')) return 'Take a jar from a centrifuge to the still';
   if (E.canMove(s) && E.willing(s) < 0.35) return 'The van outside can move the clinic';
   const gate = NODE[s.act === 1 ? 'study' : s.act === 2 ? 'deep' : 'final'];
   if (s.act === 1 && s.sparkle < 10 && !Object.keys(s.up).length) return 'Find things around town';
@@ -1092,7 +1224,9 @@ function frame(dt) {
   const ev = E.step(s, dt);
   for (const e of ev) {
     if (e.type === 'done') finished(e);
-    else if (e.type === 'piped') { world.resLiquid.scale.y = Math.min(2.4, world.resLiquid.scale.y + 0.25); for (const k of ['sp', 'joy', 'soul']) piped[k] += e.got[k]; }
+    else if (e.type === 'spun') spinDone(e);
+    else if (e.type === 'piped') { stillWob = Math.max(stillWob, 0.4); if (!e.spin) for (const k of ['sp', 'joy', 'soul']) piped[k] += e.got[k]; }
+    else if (e.type === 'bottled') piped.sp += e.got.sp;
     else if (e.type === 'ripe') ripe(e.i);
   }
   if ((pipedT -= dt) <= 0) {
@@ -1104,8 +1238,6 @@ function frame(dt) {
       piped.sp = piped.joy = piped.soul = 0;
     }
   }
-  world.resLiquid.scale.y = Math.max(0.5, world.resLiquid.scale.y - dt * 0.15); world.resLiquid.position.y = 0.2 + world.resLiquid.scale.y * 0.5 * 0.6;
-  world.resLiquid.material.color.set(s.act >= 3 ? TIER.soul : s.act === 2 ? TIER.joy : TIER.sp);
   if (!paused && input.enabled) {
     p.yaw -= k.lookX * prefs.sens; p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - k.lookY * prefs.sens));
     let speed = 3.4 * E.stat(s, 'walk') * (k.sprint ? 1.4 : 1) * (carryBody ? 0.8 : 1) * (fastWalk ? 2.5 : 1);
@@ -1167,9 +1299,9 @@ function frame(dt) {
   }
   world.furnaceLight.intensity = Math.max(s.act >= 3 ? 2 + Math.sin(world.time * 7) * 0.6 : 0, world.furnaceLight.intensity - dt * 8);
   world.testLight.material.color.set(s.flags.final ? (Math.floor(world.time * 3) % 2 ? 0xff2020 : 0x400000) : s.selfT > 0 ? 0xc04040 : 0x7ad87a);
-  drawChairs(dt);
+  drawChairs(dt); drawSpinners(dt); drawStill(dt);
   world.agents = people; world.doorLocked = E.stat(s, 'locks') > 0;
-  world.setHeld(s.carry, !!carryBody);
+  world.setHeld(s.carry, !!carryBody, s.flask ? s.flask.j || 1 : 0);
   const wasNear = doorNear; doorNear = Math.hypot(p.x, p.z) < 2.4; if (doorNear && !wasNear && s.act < 3) audio.chime();
   world.covered2d = !$('board').hidden; // the plan covers the whole screen: no need to draw the town under it
   world.update(dt);
@@ -1289,7 +1421,7 @@ window.__game = {
   give(sp = 1e6, joy = 0, soul = 0, findings = 0) { s.sparkle += sp; s.joy += joy; s.soul += soul; s.findings += findings; },
   buy(id, n = 1) { let k = 0; for (let i = 0; i < n; i++) { const nd = NODE[id]; s[nd.cur] += E.nodeCost(s, nd); if (E.buy(s, id)) { k++; applyBuy(id); } } return k; },
   setAct(a) { s.act = a; applyAct(); posterAct = 0; decay(); },
-  use, lookPerson, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay,
+  use, lookPerson, openBoard, closeBoard, save, moveTown, ending, caught, seatPerson, addPerson, followers, decay, useSpinner, useStill, PROMPT,
   look(x, z, yaw, pitch = 0) { const p = world.player; p.x = x; p.z = z; p.yaw = yaw; p.pitch = pitch; },
   tick(n = 100, dt = 0.1) { world.noRender = true; try { for (let i = 0; i < n; i++) frame(dt); } finally { world.noRender = false; } },
   get carryBody() { return carryBody; }, town, bubbleSay, openFiles, toggleCheats, cheatAct, cameBack, helper, useBed, showBought, floatText, coins, confetti, checkJobs,

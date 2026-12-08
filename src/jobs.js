@@ -8,8 +8,10 @@ const round = (v) => { if (v < 20) return Math.max(1, Math.round(v)); const p = 
 // t: type. text(goal, act). ok(s): can it be offered now. goal(s). w: how often it comes up.
 export const JOBS = {
   collect: { text: (g, a) => (a >= 3 ? `Gather ${g} things in town` : `Pick up ${g} things around town`), ok: () => true, goal: (s) => round(Math.max(8, E.stat(s, 'bag') * r(2, 4))), w: 3 },
-  load: { text: (g) => `Put ${g} things in the chairs`, ok: () => true, goal: (s) => round(Math.max(8, E.stat(s, 'bag') * r(2, 3))), w: 2 },
-  empty: { text: (g) => `Empty the jars ${g} times`, ok: (s) => !E.stat(s, 'pipes'), goal: () => r(3, 6), w: 2 },
+  load: { text: (g) => `Put ${g} things in the centrifuges`, ok: () => true, goal: (s) => round(Math.max(8, E.stat(s, 'bag') * r(2, 3))), w: 2 },
+  jar: { text: (g) => `Take ${g} jars to the still`, ok: (s) => !E.stat(s, 'pipes'), goal: () => r(2, 4), w: 2 },
+  bottle: { text: (g) => `Take bottles from the still ${g} times`, ok: (s) => !E.stat(s, 'bottler'), goal: () => r(2, 4), w: 2 },
+  empty: { text: (g) => `Empty the chairs' jars ${g} times`, ok: (s) => s.act >= 2 && !E.stat(s, 'pipes'), goal: () => r(3, 6), w: 1 },
   earn: { text: (g, a, f) => `Earn ${f(g)} sparkle`, ok: () => true, goal: (s) => round(Math.max(30, cheapest(s, 'sparkle') * (1 + Math.random()))), w: 2 },
   buy: { text: (g) => `Buy ${g} things on the plan`, ok: () => true, goal: () => r(2, 4), w: 2 },
   talk: { text: (g, a) => (a >= 3 ? `Speak to ${g} of them` : `Say hello to ${g} people in town`), ok: (s) => s.act < 3, goal: () => r(2, 4), w: 1 },

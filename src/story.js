@@ -12,10 +12,10 @@ export const rand = (a) => a[Math.floor(Math.random() * a.length)];
 
 export const INTRO = [
   'Congratulations, Doctor!',
-  'The Bright Side Clinic is yours: one waiting room, one treatment room, one very comfy chair.',
+  'The Bright Side Clinic is yours: one waiting room, one back room, one shiny centrifuge.',
   'Everything has a little happiness in it. Flowers. Toys. Mushrooms. You.',
   'Your machine gently draws it out, so it can be studied, bottled and shared.',
-  'Collect things around town. Pop them in the chair. Empty the jar.',
+  'Collect things around town. Spin them in the centrifuge. Pour the jar into the still. Bottle the sparkle.',
   'Make the world a brighter place!',
 ];
 
@@ -64,7 +64,7 @@ export const MISSING = (name) => [`MISSING`, name, 'last seen', 'near the clinic
 export const ACT2 = [
   'The Wellness Study opens its doors.',
   'People can give so much more than flowers ever could.',
-  'Volunteers will come in from the road and wait in reception. Bring one to an empty chair.',
+  'A comfy chair is waiting in the back room. Volunteers will come in from the road and wait in reception. Bring one to it.',
   'They are paid in biscuits. They are very happy to help.',
   'Mostly.',
 ];
@@ -82,7 +82,7 @@ export const MOVE = [
 ];
 export const NIGHT = ['It\'s {time}. You should probably be asleep.', 'It\'s late. The machines don\'t need sleep. Neither, it seems, do you.', '{time}. The town is asleep. You aren\'t.'];
 export const AWAY = [
-  'Welcome back! While you were away ({away}), the chairs kept humming.',
+  'Welcome back! While you were away ({away}), the clinic kept humming.',
   'You were gone {away}. The chairs kept working. Something in reception has been waiting for you.',
   'You were gone {away}. They counted every second.',
 ];

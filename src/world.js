@@ -318,6 +318,8 @@ export function mergeStatic(root) {
   for (const [mat, gs] of groups) root.add(new THREE.Mesh(mergeGeometries(gs, false), mat));
 }
 const keep = (o) => { o.userData.keep = true; return o; };
+let _spinLabel = null;
+const spinLabel = () => _spinLabel || (_spinLabel = canvasTex(256, 56, (c, w, h) => { c.fillStyle = '#fff6e8'; c.fillRect(0, 0, w, h); c.fillStyle = '#3a8a80'; c.font = 'bold 32px Fredoka, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Centrifuge', w / 2, 30); }));
 
 // a poster painted onto a canvas
 export function posterTex(lines, face = 'smile', bg = '#fff6e8', fg = '#e0607a') {
@@ -452,6 +454,8 @@ export class World {
     this.buildClinic();
     this.buildTown();
     buildScenery(this);
+    // low branches: solid, now that everything placed at random has been placed
+    for (const [x0, z0, x1, z1] of this.treeLow) this.solid(x0 + 0.12, z0 + 0.12, x1 - 0.12, z1 - 0.12);
     this.buildFx();
     this.buildAnim();
     this.buildGrid();
@@ -518,7 +522,11 @@ export class World {
     });
   }
 
-  solid(x0, z0, x1, z1) { this.solids.push([Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)]); }
+  // a box you can't walk through. With a gate (the thing it belongs to), it's only there while that thing is shown:
+  // something you haven't bought yet doesn't block the way
+  solid(x0, z0, x1, z1, gate) { const b = [Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)]; if (gate) b.push(gate); this.solids.push(b); return b; }
+  // after something appears or goes: the walking map and every route worked out on it start again
+  regrid() { this.buildGrid(); this.fields = {}; }
   raise(x0, z0, x1, z1, h) { this.raised.push([x0, z0, x1, z1, h]); }
   groundY(x, z) { let y = 0; for (const [x0, z0, x1, z1, h] of this.raised) if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && h > y) y = h; return y; }
   pickable(o, info) { o.userData.pick = info; o.userData.keep = true; this.pickables.push(o); return o; }
@@ -659,19 +667,26 @@ export class World {
     add(S, rbox(1.3, 0.34, 0.05, 0.02), M.pink, 6.35, 2.42, -1.85);
     for (const s of [1, -1]) add(S, box(1.2, 0.3, 0.005), toon(0xffffff, { map: rt }), 6.35, 2.42, -1.85 + s * 0.028, s > 0 ? 0 : Math.PI);
     for (const s of [-0.5, 0.5]) add(S, cyl(0.005, 0.005, 0.42, 4), M.steelD, 6.35 + s, 2.8, -1.85);
-    // waiting seats: ten, on chrome frames
+    // waiting seats, on chrome frames: four to start with, and two more with each 'more chairs in reception'
+    // (the extra ones come in pairs, each pair its own group, only there once it's been bought)
     this.seats = [];
+    const pairs = [0, 1, 2].map(() => { const pg = keep(new THREE.Group()); S.add(pg); return pg; });
     const seatG = (x, z, yaw) => {
-      const c = new THREE.Group(); c.position.set(x, 0, z); c.rotation.y = yaw; S.add(c);
+      const k = this.seats.length, pg = k < 4 ? null : pairs[(k - 4) >> 1];
+      const c = new THREE.Group(); c.position.set(x, 0, z); c.rotation.y = yaw; (pg || S).add(c);
       add(c, rbox(0.5, 0.08, 0.46, 0.035), M.vinyl, 0, 0.4, 0.01);
       const b = add(c, rbox(0.5, 0.46, 0.07, 0.035), M.vinyl, 0, 0.72, -0.21); b.rotation.x = -0.08;
       for (const sx of [-0.21, 0.21]) { add(c, cyl(0.016, 0.016, 0.38, 6), M.chrome, sx, 0.21, 0.17); add(c, cyl(0.016, 0.016, 0.38, 6), M.chrome, sx, 0.21, -0.17); add(c, cyl(0.014, 0.014, 0.36, 6), M.chrome, sx, 0.56, -0.2); }
-      this.seats.push({ x, z, yaw, taken: null, top: 0.44, front: { x: x + Math.sin(yaw) * 0.75, z: z + Math.cos(yaw) * 0.75 } });
+      // (its own box, so a seat you haven't got yet isn't in the way)
+      const side = Math.abs(Math.sin(yaw)) > 0.5, hx = side ? 0.27 : 0.28, hz = side ? 0.28 : 0.27;
+      this.solid(x - hx, z - hz, x + hx, z + hz, pg);
+      this.seats.push({ x, z, yaw, g: pg, taken: null, top: 0.44, front: { x: x + Math.sin(yaw) * 0.75, z: z + Math.cos(yaw) * 0.75 } });
     };
     for (let k = 0; k < 4; k++) seatG(-7.45, -4.6 + k * 0.62, Math.PI / 2);
     for (let k = 0; k < 4; k++) seatG(-6.6 + k * 0.62, -5.5, 0);
     seatG(-6.6, -0.55, Math.PI); seatG(-5.98, -0.55, Math.PI);
-    this.solid(-7.85, -5.0, -7.15, -2.4); this.solid(-6.95, -5.85, -4.6, -5.2); this.solid(-6.95, -0.15, -5.65, -0.85);
+    for (const pg of pairs) mergeStatic(pg);
+    
     // a low table with magazines, a rug, a water cooler, a coat stand, plants
     add(S, rbox(1.0, 0.05, 0.6, 0.02), M.wood, -5.2, 0.42, -3.2);
     for (const sx of [-0.44, 0.44]) for (const sz of [-0.24, 0.24]) add(S, cyl(0.022, 0.018, 0.38, 6), M.woodD, -5.2 + sx, 0.23, -3.2 + sz);
@@ -704,7 +719,7 @@ export class World {
     }
     this.solid(-2.05, -0.9, -1.55, -0.4);
     this.plants = [];
-    for (const [x, z] of [[-7.4, -1.4], [7.4, -5.4], [-1.6, -5.5]]) {
+    for (const [x, z] of [[-7.4, -1.4], [7.4, -5.4], [3.3, -5.55]]) {
       const pg = keep(new THREE.Group()); pg.position.set(x, 0.04, z); g.add(pg);
       add(pg, cyl(0.22, 0.17, 0.42, 14), M.pot, 0, 0.21, 0); add(pg, cyl(0.235, 0.235, 0.05, 14), M.pot, 0, 0.42, 0); add(pg, cyl(0.21, 0.21, 0.01, 14), M.soil, 0, 0.449, 0);
       const leafM = toon(0x5f9e62);
@@ -717,7 +732,7 @@ export class World {
     // posters: cheerful, for now
     this.posters = [];
     const poster = (x, z, yaw) => { const p = keep(add(g, new THREE.PlaneGeometry(0.7, 0.98), toon(0xffffff), x, 1.75, z, yaw)); this.posters.push(p); add(S, box(0.76, 1.04, 0.012), toon(0xd8c8b0), x - Math.sin(yaw) * 0.007, 1.75, z - Math.cos(yaw) * 0.007, yaw); };
-    poster(-2.6, -0.165, Math.PI); poster(-4.3, -5.835, 0); poster(7.835, -5.0, -Math.PI / 2); poster(-7.835, -10, Math.PI / 2); poster(7.835, -10, -Math.PI / 2);
+    poster(-2.6, -0.165, Math.PI); poster(-4.75, -5.835, 0); poster(7.835, -5.0, -Math.PI / 2); poster(-7.835, -10, Math.PI / 2); poster(7.835, -10, -Math.PI / 2);
     // a television on the wall
     this.tvCanvas = hasDoc ? document.createElement('canvas') : null;
     if (this.tvCanvas) { this.tvCanvas.width = 256; this.tvCanvas.height = 144; }
@@ -743,7 +758,7 @@ export class World {
     add(ck, new THREE.CircleGeometry(0.26, 28), new THREE.MeshBasicMaterial({ map: this.clockTex }), 0, 0, 0.062);
     add(ck, new THREE.TorusGeometry(0.28, 0.025, 6, 28), M.pink, 0, 0, 0.06);
     this.pickable(ck, { type: 'clock' }); this.drawClock();
-    // the chute and the big jar (they appear when bought)
+    // the drop chute (it appears when bought)
     this.chute = new THREE.Group(); this.chute.position.set(2.3, 0.04, -5.4); g.add(this.chute);
     add(this.chute, cyl(0.36, 0.18, 0.5, 18, true), toon(0xe0b050, { side: THREE.DoubleSide }), 0, 1.2, 0);
     add(this.chute, cyl(0.17, 0.2, 0.95, 16), toon(0xe0b050), 0, 0.475, 0);
@@ -754,15 +769,52 @@ export class World {
     add(this.chute, new THREE.CylinderGeometry(0.1815, 0.1815, 0.11, 16, 1, true, -0.85, 1.7), toon(0xffffff, { map: ct }), 0, 0.7, 0);
     mergeStatic(this.chute);
     this.pickable(this.chute, { type: 'chute' });
-    this.reservoir = keep(new THREE.Group()); this.reservoir.position.set(-2.4, 0.04, -5.35); g.add(this.reservoir);
-    add(this.reservoir, cyl(0.42, 0.46, 0.2, 20), M.steelD, 0, 0.1, 0);
-    add(this.reservoir, cyl(0.39, 0.39, 1.5, 20, true), M.jar, 0, 0.95, 0);
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; add(this.reservoir, cyl(0.015, 0.015, 1.52, 6), M.steelD, Math.cos(a) * 0.402, 0.95, Math.sin(a) * 0.402); }
-    this.resLiquid = add(this.reservoir, cyl(0.37, 0.37, 1, 20), basic(TIER.sp), 0, 0.2, 0); this.resLiquid.scale.y = 0.5; this.resLiquid.position.y = 0.45;
-    add(this.reservoir, cyl(0.43, 0.41, 0.15, 20), M.steelD, 0, 1.775, 0);
-    for (const s of [-1, 1]) add(this.reservoir, cyl(0.04, 0.04, 1.15, 8), toon(0xc87a40), s * 0.22, 2.42, -0.15);
-    this.solid(-2.85, -5.85, -1.95, -4.9); this.solid(1.95, -5.85, 2.65, -5.0);
-    this.reservoir.visible = this.chute.visible = false;
+    // the still: jars from the centrifuges are poured in, it bubbles, and bottles of sparkle drip out onto the shelf
+    const R = this.reservoir = keep(new THREE.Group()); R.position.set(-2.4, 0.04, -5.35); g.add(R);
+    const rs = new THREE.Group(); R.add(rs);
+    const copper = toon(0xc87a40, { rough: 0.35, metal: 0.7 });
+    add(rs, cyl(0.42, 0.46, 0.2, 20), M.steelD, 0, 0.1, 0);
+    add(rs, cyl(0.39, 0.39, 1.5, 20, true), M.jar, 0, 0.95, 0);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; add(rs, cyl(0.015, 0.015, 1.52, 6), M.steelD, Math.cos(a) * 0.402, 0.95, Math.sin(a) * 0.402); }
+    add(rs, cyl(0.43, 0.41, 0.15, 20), M.steelD, 0, 1.775, 0);
+    add(rs, new THREE.SphereGeometry(0.3, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2), copper, 0, 1.85, 0);
+    // the swan neck, over to the cooling coil, and the coil down to a little tap
+    add(rs, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 2.1, 0), new THREE.Vector3(-0.1, 2.24, -0.04), new THREE.Vector3(-0.42, 2.12, -0.1), new THREE.Vector3(-0.58, 1.62, -0.12)]), 16, 0.035, 8), copper);
+    const helix = []; for (let k = 0; k <= 80; k++) { const u = k / 80, a = u * Math.PI * 10; helix.push(new THREE.Vector3(-0.58 + Math.cos(a) * 0.13, 1.6 - u * 0.86, -0.12 + Math.sin(a) * 0.13)); }
+    add(rs, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 160, 0.022, 6), copper);
+    add(rs, cyl(0.02, 0.02, 1.62, 6), M.steelD, -0.58, 0.81, -0.12); add(rs, cyl(0.12, 0.13, 0.03, 12), M.steelD, -0.58, 0.015, -0.12);
+    add(rs, cyl(0.02, 0.02, 0.22, 8), copper, -0.69, 0.72, -0.12).rotation.z = Math.PI / 2;
+    add(rs, cyl(0.035, 0.03, 0.05, 8), M.brass, -0.58, 0.74, -0.12);
+    // the bottle shelf against the wall, and its sign
+    const sx = -1.15, sz = -0.38;
+    for (const y of [0.42, 0.92]) add(rs, box(0.72, 0.03, 0.28), M.wood, sx, y, sz);
+    for (const s of [-1, 1]) add(rs, box(0.03, 1.02, 0.28), M.woodD, sx + s * 0.36, 0.51, sz);
+    add(rs, box(0.72, 1.02, 0.02), M.woodD, sx, 0.51, sz - 0.13);
+    add(rs, box(0.72, 0.06, 0.02), M.woodD, sx, 0.47, sz + 0.13); add(rs, box(0.72, 0.06, 0.02), M.woodD, sx, 0.97, sz + 0.13);
+    const stT = canvasTex(256, 64, (c, w, h) => { c.fillStyle = '#fff6e8'; c.fillRect(0, 0, w, h); c.fillStyle = '#c08a10'; c.font = 'bold 34px Fredoka, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Sparkle still', w / 2, 34); });
+    add(rs, box(0.7, 0.18, 0.012), toon(0xffffff, { map: stT }), sx, 1.5, -0.53);
+    add(rs, box(0.74, 0.22, 0.008), M.brass, sx, 1.5, -0.538);
+    mergeStatic(rs);
+    this.resLiquid = add(R, cyl(0.37, 0.37, 1, 20), basic(TIER.sp), 0, 0.2, 0); this.resLiquid.scale.y = 0.1; this.resLiquid.position.y = 0.25;
+    this.stillFlame = add(R, new THREE.TorusGeometry(0.3, 0.025, 6, 24), basic(0x6a3a20), 0, 0.215, 0); this.stillFlame.rotation.x = Math.PI / 2;
+    this.stillDrop = add(R, sph(0.02, 6, 5), basic(TIER.sp), -0.8, 0.68, -0.12); this.stillDrop.visible = false;
+    // bottles, three to a shelf: they appear as the still makes sparkle
+    const bvc = new THREE.MeshBasicMaterial({ vertexColors: true });
+    this.bottles = [];
+    for (const y of [0.92, 0.42]) for (const dx of [-0.2, 0, 0.2]) {
+      const P = new Parts();
+      P.add(cyl(0.06, 0.06, 0.17, 12), TIER.sp, 0, 0.085, 0); P.add(sph(0.06, 12, 6), TIER.sp, 0, 0.17, 0, 0, 0, 0, 1, 0.5, 1);
+      P.add(cyl(0.024, 0.024, 0.07, 8), 0xfff2c0, 0, 0.22, 0); P.add(cyl(0.028, 0.024, 0.035, 8), 0x9a6a3a, 0, 0.27, 0);
+      const b = P.mesh(bvc); b.position.set(sx + dx, y + 0.015, sz + 0.02); R.add(b);
+      b.visible = false; this.bottles.push(b);
+    }
+    // copper pipes up into the ceiling, for when the centrifuges are piped to it
+    this.stillPipes = keep(new THREE.Group()); R.add(this.stillPipes);
+    for (const s of [-1, 1]) add(this.stillPipes, cyl(0.04, 0.04, 1.15, 8), copper, s * 0.22, 2.42, 0.15);
+    this.stillPipes.visible = false;
+    this.pickable(R, { type: 'still' });
+    this.solid(-3.2, -5.85, -1.95, -4.9); this.solid(-3.92, -5.92, -3.18, -5.55); this.solid(1.95, -5.85, 2.65, -5.0, this.chute);
+    this.chute.visible = false;
     // the donation box, outside by the door
     const db = this.donation = new THREE.Group(); db.position.set(1.85, 0, 1.05); g.add(db);
     add(db, rbox(0.6, 0.7, 0.5, 0.04), toon(0xffd860), 0, 0.35, 0); add(db, rbox(0.66, 0.06, 0.56, 0.025), M.pink, 0, 0.72, 0);
@@ -771,7 +823,7 @@ export class World {
     add(db, new THREE.PlaneGeometry(0.5, 0.25), toon(0xffffff, { map: dt }), 0, 0.38, 0.252);
     mergeStatic(db);
     this.boxPile = keep(new THREE.Group()); this.boxPile.position.y = 0.75; db.add(this.boxPile);
-    this.pickable(db, { type: 'donation' }); this.solid(1.5, 0.75, 2.2, 1.35);
+    this.pickable(db, { type: 'donation' }); this.solid(1.5, 0.75, 2.2, 1.35, db);
     this.buildBeds(); this.buildHelper();
   }
 
@@ -780,6 +832,8 @@ export class World {
     this.machines = [];
     const slots = [[-6.3, -8.4, 1], [6.3, -8.4, -1], [-6.3, -11.2, 1], [6.3, -11.2, -1], [-6.3, -14.0, 1], [6.3, -14.0, -1]];
     slots.forEach(([x, z, f], i) => this.machines.push(this.buildChair(g, x, z, f, i)));
+    // four centrifuges down the middle, for things (the first is there from the start)
+    this.spinners = [[-2.6, -9.8], [2.6, -9.8], [-2.6, -12.8], [2.6, -12.8]].map(([x, z], i) => this.buildSpinner(g, x, z, i));
     // the test chair, at the back
     const tc = this.testChair = new THREE.Group(); tc.position.set(-2.4, 0.04, -15.0); g.add(tc);
     const ts = new THREE.Group(); tc.add(ts); this.chairModel(ts, toon(0xffd860));
@@ -791,7 +845,7 @@ export class World {
     add(ts, cyl(0.02, 0.02, 0.85, 6), M.chrome, 0.5, 0.425, 0.15); add(ts, rbox(0.16, 0.12, 0.1, 0.02), M.white, 0.5, 0.9, 0.15);
     mergeStatic(ts);
     this.testLight = keep(add(tc, sph(0.035, 8, 6), basic(0x7ad87a), 0.5, 0.92, 0.205));
-    this.pickable(tc, { type: 'test' }); this.solid(-2.95, -15.6, -1.85, -14.4); tc.visible = false;
+    this.pickable(tc, { type: 'test' }); this.solid(-2.95, -15.6, -1.85, -14.4, tc); tc.visible = false;
     // the old boiler
     const fu = this.furnace = new THREE.Group(); fu.position.set(2.6, 0.04, -15.2); g.add(fu);
     const fs = new THREE.Group(); fu.add(fs);
@@ -805,7 +859,7 @@ export class World {
     mergeStatic(fs);
     this.furnaceMouth = keep(add(fu, box(0.6, 0.45, 0.01), basic(0x2a0a04), 0, 0.62, 0.579));
     this.furnaceLight = new THREE.PointLight(0xff6020, 0, 5, 1.6); this.furnaceLight.position.set(0, 0.7, 1.1); fu.add(this.furnaceLight);
-    this.pickable(fu, { type: 'furnace' }); this.solid(1.8, -15.85, 3.4, -14.6); fu.visible = false;
+    this.pickable(fu, { type: 'furnace' }); this.solid(1.8, -15.85, 3.4, -14.6, fu); fu.visible = false;
     // a hatch in the floor
     this.hatch = keep(new THREE.Group()); this.hatch.position.set(0, 0.04, -11.5); g.add(this.hatch);
     add(this.hatch, box(1.3, 0.012, 1.3), M.dark, 0, 0.006, 0);
@@ -836,6 +890,59 @@ export class World {
     this.solid(-0.4, -8.3, 0.4, -7.7);
     // stains: added as things get worse
     this.gore = keep(new THREE.Group()); g.add(this.gore); this.goreN = 0;
+  }
+
+  // a centrifuge: things go in the funnel, spin round under the glass lid, and sparkle drips into the jar at its side (forward is +z)
+  buildSpinner(g, x, z, i) {
+    const f = x < 0 ? 1 : -1;
+    const sg = new THREE.Group(); sg.position.set(x, 0.04, z); sg.rotation.y = f * Math.PI / 2; g.add(sg);
+    const S = new THREE.Group(); sg.add(S);
+    add(S, rbox(0.86, 0.62, 0.86, 0.08), M.white, 0, 0.39, 0);
+    add(S, rbox(0.88, 0.08, 0.88, 0.03), M.mint, 0, 0.5, 0);
+    for (const ax of [-0.34, 0.34]) for (const az of [-0.34, 0.34]) add(S, cyl(0.05, 0.06, 0.08, 8), M.steelD, ax, 0.04, az);
+    // the drum, under a glass lid
+    add(S, cyl(0.38, 0.4, 0.08, 24), M.steelD, 0, 0.74, 0);
+    add(S, cyl(0.34, 0.34, 0.01, 24), M.dark, 0, 0.785, 0);
+    add(S, new THREE.SphereGeometry(0.35, 22, 9, 0, Math.PI * 2, 0, Math.PI / 2), M.jar, 0, 0.78, 0);
+    add(S, new THREE.TorusGeometry(0.36, 0.02, 6, 26), M.pink, 0, 0.785, 0).rotation.x = Math.PI / 2;
+    add(S, sph(0.035, 8, 6), M.pink, 0, 1.13, 0);
+    // a funnel at the back corner to drop things into
+    add(S, cyl(0.05, 0.05, 0.3, 10), M.steelD, -0.3, 0.84, -0.3);
+    add(S, cyl(0.17, 0.05, 0.2, 16, true), toon(0xe0b050, { side: THREE.DoubleSide }), -0.3, 1.08, -0.3);
+    add(S, new THREE.TorusGeometry(0.17, 0.015, 6, 18), M.brass, -0.3, 1.18, -0.3).rotation.x = Math.PI / 2;
+    // the front: a name plate, a light and a dial
+    add(S, box(0.4, 0.09, 0.008), toon(0xffffff, { map: spinLabel() }), 0, 0.62, 0.434);
+    add(S, rbox(0.62, 0.16, 0.03, 0.01), M.mint, 0, 0.32, 0.43);
+    // the jar at its side, with a little pipe from the drum
+    add(S, cyl(0.17, 0.19, 0.08, 16), M.steelD, 0.64, 0.04, 0.04);
+    add(S, cyl(0.15, 0.15, 0.5, 16, true), M.jar, 0.64, 0.33, 0.04);
+    add(S, cyl(0.165, 0.15, 0.05, 16), M.steelD, 0.64, 0.605, 0.04);
+    for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.3; add(S, cyl(0.01, 0.01, 0.5, 5), M.steelD, 0.64 + Math.cos(a) * 0.158, 0.33, 0.04 + Math.sin(a) * 0.158); }
+    for (const y of [0.22, 0.44]) add(S, new THREE.TorusGeometry(0.153, 0.006, 4, 22), M.steelD, 0.64, y, 0.04).rotation.x = Math.PI / 2;
+    add(S, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.38, 0.72, 0.02), new THREE.Vector3(0.52, 0.8, 0.03), new THREE.Vector3(0.64, 0.74, 0.04), new THREE.Vector3(0.64, 0.63, 0.04)]), 10, 0.02, 6), toon(0xc8e8f0));
+    mergeStatic(S);
+    const liquid = keep(add(sg, cyl(0.135, 0.135, 1, 16), basic(TIER.sp), 0.64, 0.09, 0.04)); liquid.scale.y = 0.001;
+    const lamp = keep(add(sg, sph(0.03, 8, 6), basic(0x9aa0a0), -0.2, 0.32, 0.455));
+    const dial = keep(add(sg, cyl(0.045, 0.045, 0.02, 12), M.pink, 0.18, 0.32, 0.452)); dial.rotation.x = Math.PI / 2;
+    add(dial, box(0.012, 0.006, 0.038), M.white, 0, 0.012, 0.016);
+    // the rotor: a hub and four cups, and whatever is being spun sits in them
+    const rotor = keep(new THREE.Group()); rotor.position.set(0, 0.79, 0); sg.add(rotor);
+    const RP = new Parts();
+    RP.add(cyl(0.05, 0.06, 0.07, 12), 0xc8ccd2, 0, 0.035, 0);
+    for (let k = 0; k < 2; k++) RP.add(box(0.5, 0.015, 0.035), 0xc8ccd2, 0, 0.02, 0, 0, k * Math.PI / 2, 0);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; RP.add(cyl(0.065, 0.05, 0.04, 12, true), 0xe0607a, Math.cos(a) * 0.22, 0.03, Math.sin(a) * 0.22); }
+    rotor.add(RP.mesh(toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide, rough: 0.4 })));
+    const items = new THREE.Group(); rotor.add(items);
+    this.pickable(sg, { type: 'spinner', i });
+    this.solid(x - 0.47, z + (f > 0 ? -0.8 : -0.45), x + 0.47, z + (f > 0 ? 0.45 : 0.8), sg);
+    return { g: sg, S, x, z, f, liquid, lamp, dial, rotor, items, funnel: { x: x - f * 0.3, y: 1.25, z: z + f * 0.3 }, front: { x: x + f * 0.95, z }, spd: 0, shown: null };
+  }
+  // fill a centrifuge's cups with what's in it
+  spinShow(i, kinds) {
+    const w = this.spinners[i], sig = kinds.slice(0, 4).join(',');
+    if (w.shown === sig) return; w.shown = sig;
+    while (w.items.children.length) w.items.remove(w.items.children[0]);
+    kinds.slice(0, 4).forEach((k, j) => { const m = itemModel(k, () => ((j * 37 + 11) % 100) / 100); m.scale.setScalar(0.7); const a = j * Math.PI / 2; m.position.set(Math.cos(a) * 0.22, 0.03, Math.sin(a) * 0.22); m.rotation.y = -a; w.items.add(m); });
   }
 
   // a padded chair with a headrest (forward is +z)
@@ -894,10 +1001,10 @@ export class World {
     mergeStatic(S);
     const seatSpot = keep(new THREE.Group()); seatSpot.position.set(0, 0.62, 0.02); st.add(seatSpot);
     this.pickable(st, { type: 'machine', i });
-    this.solid(x - 0.55, z - 0.5, x + 0.55, z + 0.5);
-    this.solid(x - f * 0.98 - 0.36, z - f * 0.2 - 0.36, x - f * 0.98 + 0.36, z - f * 0.2 + 0.36);
-    this.solid(x - f * 0.7 - 0.15, z - f * 0.62 - 0.15, x - f * 0.7 + 0.15, z - f * 0.62 + 0.15);
-    this.solid(x - f * 0.27 - 0.1, z + f * 0.52 - 0.1, x - f * 0.27 + 0.1, z + f * 0.52 + 0.1);
+    this.solid(x - 0.55, z - 0.5, x + 0.55, z + 0.5, st);
+    this.solid(x - f * 0.98 - 0.36, z - f * 0.2 - 0.36, x - f * 0.98 + 0.36, z - f * 0.2 + 0.36, st);
+    this.solid(x - f * 0.7 - 0.15, z - f * 0.62 - 0.15, x - f * 0.7 + 0.15, z - f * 0.62 + 0.15, st);
+    this.solid(x - f * 0.27 - 0.1, z + f * 0.52 - 0.1, x - f * 0.27 + 0.1, z + f * 0.52 + 0.1, st);
     return { g: st, x, z, f, liquid, lamp, dial, dome, rod, bulbs, bubbles, seatSpot, straps, vinyl, front: { x: x + f * 1.15, z }, sitY: 0.66, sit: { x: x - f * 0.14, z, yaw: f * Math.PI / 2 }, shown: null };
   }
 
@@ -956,7 +1063,16 @@ export class World {
         for (let k = 0; k < 5; k++) { const br = add(t, cyl(0.025, 0.06, 1.1, 5), trunk, Math.cos(k * 1.3) * 0.3, 1.6 + k * 0.18, Math.sin(k * 1.3) * 0.3); br.rotation.set(Math.sin(k * 1.3) * 0.8, 0, -Math.cos(k * 1.3) * 0.8); }
       }
       this.solid(x - 0.3 * s, z - 0.3 * s, x + 0.3 * s, z + 0.3 * s);
+      // (leaves and branches low enough to walk into: they're added to the solids once the town is laid out)
+      t.updateMatrixWorld(true);
+      const lo = [1e9, 1e9, -1e9, -1e9], v = new THREE.Vector3();
+      for (const m of t.children) {
+        const pos = m.geometry?.attributes.position; if (!pos) continue;
+        for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); if (v.y > 0.3 && v.y < 1.75) { lo[0] = Math.min(lo[0], v.x); lo[1] = Math.min(lo[1], v.z); lo[2] = Math.max(lo[2], v.x); lo[3] = Math.max(lo[3], v.z); } }
+      }
+      if (lo[2] - lo[0] > 0.8 * s) this.treeLow.push(lo);
     };
+    this.treeLow = [];
     for (const [x, z] of [[-27, 2], [-22, 4.6], [-15, 2.2], [-12, 4.6], [26, 1.6], [12, 1.8], [-29, -6], [-14, -12], [14, -4], [24, -12], [-24, -14], [28, -2], [-12, -3], [20, -7], [-20, -9], [11, -13], [27, -15]]) tree(x, z, 0.9 + rnd() * 0.4);
     for (let k = 0; k < 44; k++) { const x = -29 + rnd() * 58, z = 25 + rnd() * 17; if (Math.abs(x) < 3.5) continue; tree(x, z, 0.8 + rnd() * 0.6, true); }
     // a playground: swings, a slide, a sandpit
@@ -1064,6 +1180,7 @@ export class World {
     this.exit = [[-1.5, 44.5], [-0.5, 44.5], [0.5, 44.5], [1.5, 44.5]];
     // the moving van, for when it's time to go
     const van = this.van = new THREE.Group(); van.position.set(6, 0.03, 9.6); g.add(van);
+    this.solid(6 - 2.62, 9.6 - 1.05, 6 + 3.4, 9.6 + 1.05, van);
     add(van, rbox(4.2, 2.0, 2.0, 0.12), M.white, -0.4, 1.4, 0);
     add(van, rbox(1.5, 1.4, 1.95, 0.15), M.pink, 2.45, 1.1, 0);
     // (glass that takes the light and catches the sky, not a flat colour that glows in the dark)
@@ -1245,10 +1362,22 @@ export class World {
   }
 
   // ------------------------------------------------ what you're holding
-  setHeld(kinds, body) {
-    const sig = (body ? 'B' : '') + kinds.slice(0, 10).join(',');
+  setHeld(kinds, body, jars = 0) {
+    const sig = (body ? 'B' : '') + 'J' + Math.min(3, jars) + kinds.slice(0, 10).join(',');
     if (sig === this.heldSig) return; this.heldSig = sig;
     while (this.held.children.length) this.held.remove(this.held.children[0]);
+    // jars of sparkle, carried in the other arm
+    if (jars && !body) {
+      const jg = new THREE.Group(); jg.position.set(-0.34, -0.29, -0.74); jg.rotation.set(0.35, 0.3, -0.05); jg.scale.setScalar(0.75); this.held.add(jg);
+      const P = new Parts();
+      for (let k = 0; k < Math.min(3, jars); k++) {
+        const x = (k - (Math.min(3, jars) - 1) / 2) * 0.15;
+        P.add(cyl(0.066, 0.066, 0.16, 14), TIER.sp, x, 0.0, 0); P.add(cyl(0.074, 0.074, 0.03, 14), 0x8a9098, x, 0.11, 0); P.add(cyl(0.07, 0.07, 0.02, 14), 0x8a9098, x, -0.09, 0);
+      }
+      jg.add(P.mesh(new THREE.MeshBasicMaterial({ vertexColors: true })));
+      for (let k = 0; k < Math.min(3, jars); k++) { const gl = new THREE.Mesh(cyl(0.075, 0.075, 0.2, 14, true), M.jar); gl.position.set((k - (Math.min(3, jars) - 1) / 2) * 0.15, 0.0, 0); jg.add(gl); }
+      const hand = new Parts(); hand.add(sph(0.05, 8, 6), 0xf2d2b8, 0, -0.12, 0.06, 0, 0, 0, 1.2, 0.8, 1); jg.add(hand.mesh());
+    }
     if (body) {
       const P = new Parts();
       P.add(cap(0.16, 0.55, 4, 10), 0xe8e4dc, 0.18, -0.36, -0.62, 0.15, 0.3, 1.35);
@@ -1501,7 +1630,8 @@ export class World {
   buildGrid() {
     this.grid = new Uint8Array(GW * GH);
     const r = 0.3;
-    for (const [x0, z0, x1, z1] of this.solids) {
+    for (const [x0, z0, x1, z1, gate] of this.solids) {
+      if (gate && !gate.visible) continue;
       const i0 = Math.max(0, Math.floor((x0 - r - GX0) / GS)), i1 = Math.min(GW - 1, Math.floor((x1 + r - GX0) / GS));
       const j0 = Math.max(0, Math.floor((z0 - r - GZ0) / GS)), j1 = Math.min(GH - 1, Math.floor((z1 + r - GZ0) / GS));
       for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) this.grid[i + j * GW] = 1;
@@ -1554,15 +1684,42 @@ export class World {
 
   // ------------------------------------------------ moving you about
   free(x, z, r = 0.3) {
-    for (const [x0, z0, x1, z1] of this.solids) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r) return false;
-    return x > -30.7 && x < 30.7 && z > -16.7 && z < 44.7;
+    for (const [x0, z0, x1, z1, gate] of this.solids) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r && (!gate || gate.visible)) return false;
+    return x > -30.7 && x < 30.7 && z > -16.7 && z < 44.7 && !this.carAt(x, z, r);
+  }
+  // a car or the bus on the road here (they move, so they aren't in the solids)
+  carAt(x, z, r = 0) {
+    if (z < 7.5 || z > 12.5) return null;
+    for (const c of this.sc?.cars || []) if (c.on && Math.abs(x - c.x) < c.L / 2 + r && Math.abs(z - c.lane) < c.Wd / 2 + r) return c;
+    return null;
+  }
+  // somebody in the way: you can't walk through people, but you can always step back from them
+  personIn(x, z) {
+    const p = this.player;
+    for (const a of this.agents || []) {
+      if (a.gone || a.state === 'follow' || a.state === 'carried' || a.state === 'seated' || a.state === 'body' || (a.g && !a.g.visible)) continue;
+      const dx = x - a.x, dz = z - a.z, d2 = dx * dx + dz * dz;
+      if (d2 < 0.25 && d2 < (p.x - a.x) ** 2 + (p.z - a.z) ** 2) return a;
+    }
+    return null;
   }
   move(dt, ix, iy, speed) {
     const p = this.player, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = -fz, rz = fx;
     const mx = (fx * iy + rx * ix) * speed * dt, mz = (fz * iy + rz * ix) * speed * dt;
     if (!mx && !mz) return 0;
-    if (this.free(p.x + mx, p.z + mz)) { p.x += mx; p.z += mz; } else if (this.free(p.x + mx, p.z)) p.x += mx; else if (this.free(p.x, p.z + mz)) p.z += mz;
+    // (if something has ended up on top of you, a car pulling up say, you can always walk out of it)
+    const stuck = !this.free(p.x, p.z);
+    const ok = (x, z) => (stuck || this.free(x, z)) && !this.personIn(x, z);
+    if (ok(p.x + mx, p.z + mz)) { p.x += mx; p.z += mz; } else if (ok(p.x + mx, p.z)) p.x += mx; else if (ok(p.x, p.z + mz)) p.z += mz;
     const m = Math.hypot(mx, mz); p.bob += m * 2.6; return m;
+  }
+  // a car that has rolled into you nudges you to the side of the road
+  carNudge(dt) {
+    const p = this.player, c = this.carAt(p.x, p.z, 0.3); if (!c) return;
+    for (const side of p.z < c.lane ? [-1, 1] : [1, -1]) {
+      const tz = c.lane + side * (c.Wd / 2 + 0.34);
+      if (this.free(p.x, tz) || side === (p.z < c.lane ? 1 : -1)) { p.z += (tz - p.z) * Math.min(1, dt * 10); return; }
+    }
   }
   inside(x = this.player.x, z = this.player.z) { return x > -8 && x < 8 && z > -16 && z < 0.1; }
   // under a roof: the clinic, its awning, or a house (weather stops here)
@@ -1610,7 +1767,7 @@ export class World {
       box3.clampPoint(cam.position, cp); const d = cp.distanceTo(cam.position);
       if (d > reach) continue;
       const dot = v.sub(cam.position).normalize().dot(fwd);
-      if (dot < 0.78) continue;
+      if (dot < (d < 1.2 ? 0.62 : 0.78)) continue; // (something low right in front of you counts too)
       const sc = dot - d * 0.05; if (sc > bs) { bs = sc; best = o.userData.pick; }
     }
     return best;
@@ -1712,7 +1869,7 @@ export class World {
     this.held.position.set(Math.sin(p.bob * 0.5) * 0.014, Math.abs(Math.cos(p.bob * 0.5)) * -0.014 + this.hp * 0.05, 0);
     this.held.rotation.set(this.hp * 0.25, Math.sin(p.bob * 0.5) * 0.02, Math.sin(p.bob * 0.5) * 0.015);
     windU.value += dt;
-    updateScenery(this, dt);
+    updateScenery(this, dt); this.carNudge(dt);
     if (this.shadows) {
       // the sun's shadow box follows you about (in steps, so the edges don't crawl)
       const sx = Math.round(p.x / 3) * 3, sz = Math.round(p.z / 3) * 3;
