@@ -59,8 +59,9 @@ export function buildScenery(w) {
     });
     add(S, box(1.15, 0.01, 4.3), toon(0xffffff, { map: runT }), 0, 0.046, -3.05);
     // pictures on the walls
-    framed(S, 2.95, 1.85, -0.17, Math.PI, 0.8, 0.6, PICS.hills);
-    framed(S, 7.83, 1.95, -3.25, -Math.PI / 2, 0.7, 0.55, PICS.heart, 0xe0607a);
+    // (clear of the curtains, and of the shelf of folders below)
+    framed(S, 2.7, 1.85, -0.17, Math.PI, 0.8, 0.6, PICS.hills);
+    framed(S, 7.83, 2.2, -3.25, -Math.PI / 2, 0.7, 0.55, PICS.heart, 0xe0607a);
     framed(S, -7.83, 2.1, -1.95, Math.PI / 2, 0.55, 0.7, PICS.flowers);
     // a shelf with folders behind the desk
     add(S, rbox(1.0, 0.04, 0.26, 0.01), M.wood, 7.72, 1.38, -3.25, Math.PI / 2);
@@ -92,7 +93,9 @@ export function buildScenery(w) {
     {
       const gm = new THREE.Group(); gm.position.set(7.35, 0.04, -0.6); S.add(gm);
       add(gm, cyl(0.16, 0.2, 0.06, 14), M.pink, 0, 0.03, 0); add(gm, cyl(0.035, 0.035, 0.7, 8), M.chrome, 0, 0.4, 0);
-      add(gm, rbox(0.3, 0.26, 0.3, 0.05), M.pink, 0, 0.86, 0); add(gm, cyl(0.04, 0.04, 0.03, 10), M.chrome, 0, 0.86, 0.16).rotation.x = Math.PI / 2;
+      // (its knob and the flap the sweets come out of face into the room, not the wall)
+      add(gm, rbox(0.3, 0.26, 0.3, 0.05), M.pink, 0, 0.86, 0); add(gm, cyl(0.04, 0.04, 0.03, 10), M.chrome, -0.16, 0.9, 0).rotation.z = Math.PI / 2;
+      add(gm, box(0.012, 0.07, 0.09), M.chrome, -0.152, 0.79, 0);
       const balls = new Parts(); for (let k = 0; k < 26; k++) { const a = rnd() * 6.28, r = rnd() * 0.13, y = 1.05 + rnd() * 0.17; balls.add(sph(0.035, 6, 5), [0xe0607a, 0xffd860, 0x7ac4c0, 0x8ab8f0, 0xffffff, 0xb8a0ff][k % 6], Math.cos(a) * r, y, Math.sin(a) * r); }
       gm.add(keep(balls.mesh()));
       add(gm, sph(0.19, 14, 10), new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0.28, depthWrite: false }), 0, 1.12, 0);
@@ -111,22 +114,29 @@ export function buildScenery(w) {
     // the back room: a desk for the doctor, a glass cabinet, plants, certificates, a height chart
     add(S, rbox(1.5, 0.05, 0.7, 0.015), M.wood, -4.6, 0.77, -6.52);
     for (const sx of [-0.68, 0.68]) add(S, rbox(0.06, 0.73, 0.62, 0.01), M.white, -4.6 + sx, 0.405, -6.52);
-    add(S, rbox(0.5, 0.33, 0.04, 0.015), M.dark, -4.75, 1.1, -6.72); add(S, box(0.46, 0.28, 0.005), basic(0x8ad8c8), -4.75, 1.1, -6.698);
-    add(S, cyl(0.02, 0.03, 0.14, 6), M.dark, -4.75, 0.86, -6.74); add(S, rbox(0.4, 0.015, 0.13, 0.005), toon(0xe8e0d0), -4.75, 0.8, -6.4);
-    add(S, cyl(0.04, 0.035, 0.09, 10), toon(0xe0607a), -4.1, 0.84, -6.4);
-    add(S, cyl(0.07, 0.08, 0.03, 10), M.dark, -5.15, 0.81, -6.6); add(S, cyl(0.01, 0.01, 0.35, 5), M.dark, -5.15, 0.98, -6.6).rotation.z = 0.3; add(S, cyl(0.04, 0.09, 0.1, 10, true), toon(0x7ac4c0, { side: THREE.DoubleSide }), -5.2, 1.16, -6.55);
-    for (let k = 0; k < 3; k++) add(S, box(0.22, 0.006, 0.3), M.paper, -4.25, 0.8 + k * 0.006, -6.6, k * 0.3);
+    // (the desk's back is to the wall, so the screen sits at the back facing the chair, the keyboard at the front)
+    add(S, rbox(0.5, 0.33, 0.04, 0.015), M.dark, -4.75, 1.1, -6.32); add(S, box(0.46, 0.28, 0.005), basic(0x8ad8c8), -4.75, 1.1, -6.342);
+    add(S, cyl(0.02, 0.03, 0.14, 6), M.dark, -4.75, 0.86, -6.29); add(S, rbox(0.16, 0.012, 0.12, 0.005), M.dark, -4.75, 0.8, -6.29); add(S, rbox(0.4, 0.015, 0.13, 0.005), toon(0xe8e0d0), -4.75, 0.8, -6.66);
+    add(S, cyl(0.04, 0.035, 0.09, 10), toon(0xe0607a), -4.08, 0.84, -6.34);
+    add(S, cyl(0.07, 0.08, 0.03, 10), M.dark, -5.15, 0.81, -6.36); add(S, cyl(0.01, 0.01, 0.35, 5), M.dark, -5.15, 0.98, -6.36).rotation.z = 0.3; add(S, cyl(0.04, 0.09, 0.1, 10, true), toon(0x7ac4c0, { side: THREE.DoubleSide }), -5.2, 1.16, -6.38);
+    for (let k = 0; k < 3; k++) add(S, box(0.22, 0.006, 0.3), M.paper, -4.25, 0.8 + k * 0.006, -6.62, k * 0.3);
     add(S, rbox(0.46, 0.07, 0.44, 0.03), M.dark, -4.6, 0.5, -7.2); add(S, rbox(0.44, 0.5, 0.06, 0.03), M.dark, -4.6, 0.8, -7.42);
     add(S, cyl(0.025, 0.025, 0.4, 6), M.steelD, -4.6, 0.26, -7.2);
     for (let k = 0; k < 5; k++) { const a = k / 5 * 6.28; add(S, box(0.28, 0.025, 0.035), M.steelD, -4.6 + Math.cos(a) * 0.13, 0.055, -7.2 + Math.sin(a) * 0.13, -a); }
     w.solid(-5.38, -6.9, -3.82, -6.15); w.solid(-4.85, -7.5, -4.35, -6.95);
     {
-      const cab = new THREE.Group(); cab.position.set(4.6, 0.04, -6.38); S.add(cab);
-      add(cab, rbox(1.3, 1.9, 0.42, 0.02), M.white, 0, 0.95, 0);
+      // (its back to the wall, the glass front to the room)
+      const cab = new THREE.Group(); cab.position.set(4.6, 0.04, -6.38); cab.rotation.y = Math.PI; S.add(cab);
+      // (a back, sides, top and plinth, open at the front behind the glass, so what's on the shelves shows)
+      add(cab, box(1.3, 1.9, 0.03), M.white, 0, 0.95, -0.195); add(cab, box(1.24, 1.3, 0.005), toon(0xe4f2ee), 0, 1.05, -0.177);
+      for (const s of [-1, 1]) add(cab, box(0.03, 1.9, 0.42), M.white, s * 0.635, 0.95, 0);
+      add(cab, rbox(1.32, 0.05, 0.44, 0.015), M.white, 0, 1.905, 0); add(cab, box(1.3, 0.1, 0.42), M.white, 0, 0.05, 0);
+      add(cab, box(1.24, 0.3, 0.02), M.white, 0, 0.25, 0.2); for (const s of [-1, 1]) add(cab, box(0.1, 0.02, 0.02), M.steelD, s * 0.08, 0.32, 0.215);
+      add(cab, box(1.24, 0.17, 0.02), M.white, 0, 1.79, 0.2); add(cab, box(1.24, 0.03, 0.4), M.white, 0, 0.4, 0);
       for (const y of [0.55, 1.0, 1.45]) add(cab, box(1.2, 0.02, 0.36), toon(0xf0f4f4), 0, y, 0.02);
       const bc = [0xffd860, 0x9fd8ff, 0xff8ab0, 0x9ae8a0, 0xffb070, 0xb8a0ff];
       const jars = new Parts(); for (const y of [0.56, 1.01, 1.46]) for (let k = 0; k < 7; k++) { const h = 0.12 + ((k * 7 + Math.round(y * 10)) % 3) * 0.04, x = -0.48 + k * 0.16; jars.add(cyl(0.035, 0.035, h, 8), bc[(k + Math.round(y * 3)) % bc.length], x, y + 0.01 + h / 2, 0.03); jars.add(cyl(0.03, 0.03, 0.03, 8), 0xfaf6ee, x, y + 0.025 + h, 0.03); } cab.add(keep(jars.mesh()));
-      add(cab, box(1.22, 1.3, 0.01), new THREE.MeshBasicMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.22, depthWrite: false }), 0, 1.05, 0.215);
+      add(cab, box(1.22, 1.3, 0.01), M.glass, 0, 1.05, 0.215);
       add(cab, box(0.02, 1.3, 0.02), M.white, 0, 1.05, 0.215);
       w.solid(3.92, -6.62, 5.28, -6.15);
     }
@@ -143,7 +153,8 @@ export function buildScenery(w) {
   // ------------------------------------------------ round the clinic
   {
     const S = new THREE.Group(); w.clinic.add(S);
-    const bushM = sway(toon(new THREE.Color(P.leaf).lerp(new THREE.Color(0x3a7a3a), 0.4).getHex(), { map: leafT }), 0.03, 0.3);
+    // (clipped bushes are evergreen: in autumn they stay mostly green while the trees turn, rather than going orange like boulders)
+    const bushM = sway(toon(new THREE.Color(P.leaf).lerp(new THREE.Color(0x3a7a3a), P.name === 'autumn' ? 0.82 : 0.4).getHex(), { map: leafT }), 0.03, 0.3);
     for (const x of [-7.3, -6.15, -3.35, 3.35, 6.15, 7.3]) { const b = add(S, uvw(sph(0.5, 12, 8), x, 0.38, 0.68, 0.5), bushM, x, 0.38, 0.68); b.scale.set(0.92, 0.78, 0.74); w.solid(x - 0.4, 0.3, x + 0.4, 1.05); }
     // window boxes of flowers under the front windows
     for (const x of [-4.6, 4.6]) {
@@ -208,10 +219,15 @@ export function buildScenery(w) {
     const bs = new THREE.Group(); bs.position.set(-6, 0.12, 13.5); T.add(bs);
     for (const sx of [-1.15, 1.15]) for (const sz of [-0.32, 0.32]) add(bs, cyl(0.035, 0.035, 2.2, 8), M.steelD, sx, 1.1, sz);
     add(bs, rbox(2.6, 0.08, 0.95, 0.03), toon(0x7ac4c0), 0, 2.22, 0);
-    add(bs, box(2.3, 1.6, 0.02), new THREE.MeshBasicMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.3, depthWrite: false }), 0, 1.3, 0.32);
+    // (glass that takes the light around it, so it isn't left glowing at dusk or after dark)
+    add(bs, box(2.3, 1.6, 0.02), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.2, roughness: 0.08, metalness: 0, depthWrite: false }), 0, 1.3, 0.32);
     add(bs, rbox(2.0, 0.05, 0.36, 0.02), M.wood, 0, 0.46, 0.12); for (const sx of [-0.8, 0.8]) add(bs, box(0.05, 0.44, 0.05), M.dark, sx, 0.22, 0.12);
     const bT = canvasTex(128, 128, (c, cw) => { c.fillStyle = '#e0607a'; c.beginPath(); c.arc(64, 64, 60, 0, 7); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(64, 64, 44, 0, 7); c.fill(); c.fillStyle = '#e0607a'; c.font = 'bold 36px Fredoka, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('BUS', cw / 2, 66); });
-    add(bs, cyl(0.03, 0.03, 2.5, 6), M.steelD, -1.55, 1.25, -0.3); add(bs, cyl(0.3, 0.3, 0.03, 18), toon(0xffffff, { map: bT }), -1.55, 2.45, -0.3).rotation.x = Math.PI / 2;
+    // the stop's sign, on the side of its pole, facing along the road both ways (so a bus driver sees it), the right way up
+    add(bs, cyl(0.03, 0.03, 2.5, 6), M.steelD, -1.55, 1.25, -0.3);
+    add(bs, cyl(0.3, 0.3, 0.03, 24), M.pink, -1.55, 2.25, -0.64).rotation.z = Math.PI / 2;
+    for (const s of [-1, 1]) add(bs, new THREE.CircleGeometry(0.285, 24), toon(0xffffff, { map: bT }), -1.55 + s * 0.0165, 2.25, -0.64, s * Math.PI / 2);
+    for (const y of [2.1, 2.4]) add(bs, box(0.025, 0.03, 0.08), M.steelD, -1.55, y, -0.355);
     w.solid(-7.2, 13.13, -4.8, 13.9); w.solid(-7.62, 13.13, -7.48, 13.27);
   }
   // a pillar box for letters
@@ -445,5 +461,8 @@ export function sceneryNight(w, n, act) {
   for (const c of sc.clouds) { c.mat.color.set(cc); c.mat.emissive?.set(n ? 0x101420 : act >= 3 ? 0x302a2a : act === 2 ? 0x6a6a72 : 0x8a8a92); }
   if (sc.bunting) sc.bunting.visible = act < 3;
   if (sc.water) sc.water.material.color.set(act >= 3 ? 0x5a6a50 : 0x9fd8f0);
-  if (sc.drops) sc.drops.m.visible = act < 3;
+  if (sc.drops) { sc.drops.m.visible = act < 3; sc.drops.m.material.color.set(n ? 0x5a6a80 : 0xd8f4ff); }
+  // (the ripples and spray aren't lit by anything, so after dark they're toned down to match, not left glowing white)
+  for (const r of sc.ripples || []) r.material.color.set(n ? 0x5a6a80 : act >= 3 ? 0x9a9a98 : 0xffffff);
+  if (sc.water) sc.water.material.emissive.set(n ? 0x000000 : 0x10303a);
 }

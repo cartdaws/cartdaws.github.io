@@ -239,7 +239,8 @@ export class Town {
   }
   flyer(p, who) {
     const i = this.flyerSpot(); if (i === null) return this.stroll(p);
-    const L = this.w.lamps[i], lx = L.lp.position.x, lz = L.lp.position.z, sz = lz > 10 ? lz - 0.55 : lz + 0.55;
+    // (from the pavement side, where the poster faces)
+    const L = this.w.lamps[i], lx = L.lp.position.x, lz = L.lp.position.z, sz = lz > 10 ? lz + 0.55 : lz - 0.55;
     L.busy = this.G.now() + 40;
     p.plan.push({ type: 'walk', to: [lx, sz], prop: 'flyers' }, { type: 'stand', dur: 2.6, face: [lx, lz], gest: 'pin', done: () => { L.busy = 0; if (Object.values(this.s.flyers).filter((x) => x === who.n).length < 2) this.G.pinFlyer(i, who.n); } }, { type: 'stand', dur: 0.1, prop: null });
   }

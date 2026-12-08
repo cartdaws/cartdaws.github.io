@@ -107,11 +107,32 @@ const tiles = (a, b, n = 8) => {
   }, 1, 1, 3);
   T.map.normal = T.normal; return T.map;
 };
-const grain = canvasTex(128, 512, (c, w, h) => {
+// wood: fine grain running along u (one repeat is 1.1m along the grain, 0.28m across it), in soft bands, with a knot or two.
+// (its own random numbers; the shared ones are used up as before, so the town's layout, which comes from rnd, stays the same)
+if (hasDoc) for (let i = 0; i < 214; i++) rnd();
+const grain = canvasTex(512, 128, (c, w, h) => {
+  let q = 5; const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
   c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
-  for (let i = 0; i < 42; i++) { c.strokeStyle = `rgba(90,50,20,${0.04 + rnd() * 0.1})`; c.lineWidth = 0.6 + rnd() * 2.2; c.beginPath(); const x = rnd() * w, f = 0.01 + rnd() * 0.03, a = 2 + rnd() * 5; c.moveTo(x, 0); for (let y = 0; y <= h; y += 8) c.lineTo(x + Math.sin(y * f + i) * a, y); c.stroke(); }
-  for (let k = 0; k < 2; k++) { const x = 20 + rnd() * (w - 40), y = 60 + rnd() * (h - 120); for (let r = 2; r < 14; r += 3) { c.strokeStyle = `rgba(90,50,20,${0.16 - r * 0.008})`; c.lineWidth = 1.2; c.beginPath(); c.ellipse(x, y, r * 0.7, r * 1.8, 0, 0, 7); c.stroke(); } }
+  for (let i = 0; i < 12; i++) { const y = r() * h, bh = 5 + r() * 16; c.fillStyle = r() < 0.55 ? `rgba(130,80,40,${0.04 + r() * 0.07})` : `rgba(255,244,228,${0.05 + r() * 0.08})`; for (const oy of [-h, 0, h]) c.fillRect(0, y + oy, w, bh); }
+  for (let i = 0; i < 80; i++) {
+    const y0 = r() * h, a = 0.8 + r() * 2.6, k = 1 + Math.floor(r() * 3), ph = r() * 6.28;
+    c.strokeStyle = `rgba(95,55,25,${0.05 + r() * 0.13})`; c.lineWidth = 0.5 + r() * 1.3;
+    for (const oy of [-h, 0, h]) { c.beginPath(); for (let x = 0; x <= w; x += 8) { const y = y0 + oy + Math.sin(x / w * Math.PI * 2 * k + ph) * a; if (x) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke(); }
+  }
+  for (let n = 0; n < 2; n++) { const x = 80 + r() * (w - 160), y = 24 + r() * (h - 48); for (let s = 2; s < 13; s += 2.2) { c.strokeStyle = `rgba(95,55,25,${0.2 - s * 0.013})`; c.lineWidth = 1; c.beginPath(); c.ellipse(x, y, s * 2.4, s * 0.7, 0, 0, 7); c.stroke(); } c.fillStyle = 'rgba(95,55,25,0.25)'; c.beginPath(); c.ellipse(x, y, 3.5, 1.6, 0, 0, 7); c.fill(); }
 });
+// wood's texture coordinates, worked out when it's merged: the grain runs along the piece's longest side, at a real size
+function woodUV(g, s, cylinder) {
+  const p = g.attributes.position.array, n = g.attributes.normal?.array, uv = g.attributes.uv?.array; if (!n || !uv) return;
+  if (cylinder) { const P = cylinder; for (let i = 0; i < uv.length; i += 2) { const u = uv[i], v = uv[i + 1]; uv[i] = v * P.height * s.y / 1.1; uv[i + 1] = u * Math.PI * (P.radiusTop + P.radiusBottom) * s.x / 0.28; } return; }
+  g.computeBoundingBox(); const b = g.boundingBox, sz = [(b.max.x - b.min.x) * s.x, (b.max.y - b.min.y) * s.y, (b.max.z - b.min.z) * s.z], sc = [s.x, s.y, s.z];
+  const L = sz[0] >= sz[1] && sz[0] >= sz[2] ? 0 : sz[1] >= sz[2] ? 1 : 2;
+  for (let i = 0; i < p.length / 3; i++) {
+    const ax = Math.abs(n[i * 3]), ay = Math.abs(n[i * 3 + 1]), az = Math.abs(n[i * 3 + 2]), d = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+    const k = [0, 1, 2].filter((j) => j !== d), a = k.includes(L) ? L : k[0], o = k[0] === a ? k[1] : k[0];
+    uv[i * 2] = p[i * 3 + a] * sc[a] / 1.1; uv[i * 2 + 1] = p[i * 3 + o] * sc[o] / 0.28 + d * 0.37;
+  }
+}
 // bricks, each a little different, in mortar (tinted by the wall's colour); used with world coordinates: 2m x 1.6m a repeat
 const brickT = tex2(512, 512, (c, hc, w, h) => {
   c.fillStyle = '#c4bcb2'; c.fillRect(0, 0, w, h); hc.fillStyle = '#202020'; hc.fillRect(0, 0, w, h);
@@ -247,6 +268,9 @@ export const M = {
   cork: toon(0xffffff, { map: corkT, rough: 0.95 }), paper: toon(0xf6eedc, { rough: 0.92 }), plant: toon(0x5f9e62, { rough: 0.6 }), plantD: toon(0x467e4c, { rough: 0.6 }), pot: toon(0xc8704a, { rough: 0.85 }), brass: toon(0xe0b050, { rough: 0.3, metal: 1 }),
   soil: toon(0x5a3e2c, { rough: 1 }), pink: toon(0xe0607a, { rough: 0.5 }), pinkL: toon(0xf6c4cc, { rough: 0.6 }), mint: toon(0xbfe6d6, { rough: 0.7 }), leather: toon(0x5a3a2a, { rough: 0.5 }), iron: toon(0x4a4448, { rough: 0.5, metal: 0.7 }),
   glass: new THREE.MeshPhysicalMaterial({ color: 0xe4f0f6, transparent: true, opacity: 0.16, roughness: 0.06, metalness: 0, specularIntensity: 0.2, envMapIntensity: 7, depthWrite: false }),
+  // (round glass, for jars: both sides of it, a touch more there, so it reads as glass with something in it)
+  jar: new THREE.MeshPhysicalMaterial({ color: 0xeef6fa, transparent: true, opacity: 0.2, roughness: 0.05, metalness: 0, specularIntensity: 0.7, depthWrite: false, side: THREE.DoubleSide }),
+  steel: toon(0xdfe3e8, { rough: 0.56, metal: 0.5 }),
   blood: basic(0x5a0008, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), bloodW: basic(0x7a000e, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
 };
 export const felt = (c) => toon(c, { map: feltT });
@@ -281,6 +305,7 @@ export function mergeStatic(root) {
         const g = c.geometry.index ? c.geometry.toNonIndexed() : c.geometry.clone();
         for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
         if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        else if (grain && c.material.map === grain) woodUV(g, c.scale, c.geometry.type === 'CylinderGeometry' && c.geometry.parameters);
         g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld));
         if (!groups.has(c.material)) groups.set(c.material, []);
         groups.get(c.material).push(g); dead.push(c);
@@ -389,7 +414,7 @@ export class World {
     this.raycaster = new THREE.Raycaster();
     // things in your hands, drawn over everything
     this.heldScene = new THREE.Scene(); this.heldCam = new THREE.PerspectiveCamera(60, 1, 0.02, 5);
-    this.heldScene.add(new THREE.HemisphereLight(0xfff4e8, 0x8a7a6a, 1.4)); const hl = new THREE.DirectionalLight(0xffffff, 0.8); hl.position.set(1, 2, 1); this.heldScene.add(hl);
+    this.heldHemi = new THREE.HemisphereLight(0xfff4e8, 0x8a7a6a, 1.4); this.heldScene.add(this.heldHemi); const hl = this.heldDir = new THREE.DirectionalLight(0xffffff, 0.8); hl.position.set(1, 2, 1); this.heldScene.add(hl);
     this.held = new THREE.Group(); this.heldScene.add(this.held); this.heldSig = '';
     this.resize();
   }
@@ -453,7 +478,34 @@ export class World {
     U.gnd.value.set(this.pal.ground).lerp(_gc.set(0x8a7c6c), 0.55).multiplyScalar(this.night ? 0.04 : this.act >= 3 ? 0.25 : 0.45);
     const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 50);
     this.envRT?.dispose(); this.envRT = rt;
-    this.scene.environment = rt.texture; this.heldScene.environment = rt.texture;
+    // and the inside of the clinic, for when you're in it: papered walls with a mint band, a pale floor, a ceiling with
+    // its light panels, and the front windows bright with the sky (so metal and glass in there show the room, not the sky)
+    if (!this.envInMat) {
+      this.envInScene = new THREE.Scene();
+      this.envInMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false,
+        uniforms: { wall: { value: new THREE.Color(0xfff2e4) }, low: { value: new THREE.Color(0xbfe6d6) }, flo: { value: new THREE.Color(0xf2ece4) }, ceil: { value: new THREE.Color(0xfffaf4) }, win: { value: new THREE.Color() }, lamp: { value: 1 } },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `uniform vec3 wall, low, flo, ceil, win; uniform float lamp; varying vec3 vP;
+          void main(){
+            vec3 d = normalize(vP);
+            vec3 c = d.y > 0.0 ? mix(wall, ceil, smoothstep(0.3, 0.42, d.y)) : mix(low, flo, smoothstep(-0.22, -0.3, d.y));
+            c *= 0.35 + 0.65 * lamp;
+            if (d.y > 0.36) { vec2 q = d.xz / d.y; vec2 f = abs(fract(q * vec2(0.42, 0.62) + 0.5) - 0.5); c = mix(c, vec3(1.0, 0.97, 0.9) * 5.0 * lamp, (1.0 - smoothstep(0.1, 0.13, f.x)) * (1.0 - smoothstep(0.1, 0.13, f.y))); }
+            float w = smoothstep(0.62, 0.68, d.z) * (1.0 - smoothstep(0.17, 0.21, abs(d.y - 0.08))) * smoothstep(0.03, 0.06, abs(fract(d.x * 1.4) - 0.5));
+            c = mix(c, win, w);
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      });
+      this.envInScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), this.envInMat));
+    }
+    const I = this.envInMat.uniforms;
+    I.lamp.value = this.act >= 3 ? 0.6 : 1;
+    I.win.value.copy(S.bot.value).lerp(S.top.value, 0.3).multiplyScalar(this.night ? 0.25 : 1.6);
+    const rtIn = this.pmrem.fromScene(this.envInScene, 0, 0.1, 50);
+    this.envInRT?.dispose(); this.envInRT = rtIn;
+    const env = this.inK > 0.5 ? rtIn.texture : rt.texture;
+    this.scene.environment = env; this.heldScene.environment = env;
   }
   // which things cast and catch the sun's shadows (run again now and then, for people and things added later)
   shadowPass() {
@@ -628,7 +680,7 @@ export class World {
     add(S, cyl(1.2, 1.2, 0.012, 32), M.pinkL, -4.6, 0.047, -2.8).scale.z = 0.6;
     add(S, cyl(1.05, 1.05, 0.004, 32), toon(0xfff2e4), -4.6, 0.055, -2.8).scale.z = 0.6;
     const wc = new THREE.Group(); wc.position.set(2.2, 0.04, -0.6); S.add(wc);
-    const water = new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.65, depthWrite: false });
+    const water = new THREE.MeshStandardMaterial({ color: 0x8fd0f8, transparent: true, opacity: 0.62, roughness: 0.08, metalness: 0, depthWrite: false });
     add(wc, rbox(0.38, 1.0, 0.38, 0.04), M.white, 0, 0.5, 0); add(wc, cyl(0.15, 0.15, 0.4, 16), water, 0, 1.2, 0);
     add(wc, cyl(0.06, 0.15, 0.06, 16), water, 0, 1.43, 0);
     add(wc, box(0.06, 0.05, 0.06), M.pink, -0.07, 0.8, 0.2); add(wc, box(0.06, 0.05, 0.06), toon(0x6ab0e0), 0.07, 0.8, 0.2); add(wc, box(0.2, 0.02, 0.1), M.steelD, 0, 0.62, 0.22);
@@ -637,7 +689,19 @@ export class World {
     const cs = new THREE.Group(); cs.position.set(-1.8, 0.04, -0.65); S.add(cs);
     add(cs, cyl(0.025, 0.025, 1.8, 8), M.woodD, 0, 0.9, 0); add(cs, cyl(0.2, 0.22, 0.04, 14), M.woodD, 0, 0.02, 0);
     for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI * 2; const hk = add(cs, cyl(0.012, 0.012, 0.18, 5), M.woodD, Math.cos(a) * 0.07, 1.72, Math.sin(a) * 0.07); hk.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); }
-    add(cs, cap(0.06, 0.5, 3, 8), M.pink, 0.1, 1.38, 0).rotation.z = 0.1;
+    // a coat on one hook (its collar over the hook, hanging down), a striped scarf on another, a hat on top
+    {
+      const coatM = toon(0xd8687a, { rough: 0.92 }), cg = new THREE.Group(); cg.position.set(0.17, 1.74, 0); cg.rotation.z = 0.05; cs.add(cg);
+      add(cg, rbox(0.13, 0.7, 0.34, 0.05), coatM, 0.02, -0.4, 0);
+      add(cg, rbox(0.12, 0.12, 0.38, 0.05), coatM, 0, -0.08, 0);
+      for (const s of [-1, 1]) { const sl = add(cg, rbox(0.1, 0.56, 0.1, 0.045), coatM, 0.01, -0.36, s * 0.22); sl.rotation.x = s * 0.06; add(cg, rbox(0.09, 0.07, 0.09, 0.03), toon(0xc85a6c, { rough: 0.9 }), 0.01, -0.66, s * 0.235); }
+      add(cg, rbox(0.06, 0.07, 0.2, 0.025), toon(0xc85a6c, { rough: 0.9 }), -0.01, -0.01, 0);
+      for (let k = 0; k < 3; k++) add(cg, sph(0.013, 6, 4), M.cream, 0.088, -0.22 - k * 0.17, 0.0);
+      for (const s of [-1, 1]) add(cg, box(0.01, 0.1, 0.11), toon(0xc85a6c, { rough: 0.9 }), 0.087, -0.56, s * 0.09);
+      const sc = new THREE.Group(); sc.position.set(-0.15, 1.75, 0); sc.rotation.z = -0.05; cs.add(sc);
+      for (const [dz, len] of [[-0.056, 0.5], [0.056, 0.42]]) for (let k = 0; k < Math.round(len / 0.07); k++) add(sc, box(0.025, 0.07, 0.11), k % 2 ? toon(0xf6eedc, { rough: 0.95 }) : toon(0x7ac4c0, { rough: 0.95 }), -0.02, -0.04 - k * 0.07, dz);
+      add(cs, cyl(0.15, 0.15, 0.012, 18), toon(0x6a5a4e, { rough: 0.9 }), 0, 1.81, 0); add(cs, cyl(0.085, 0.095, 0.1, 16), toon(0x6a5a4e, { rough: 0.9 }), 0, 1.865, 0); add(cs, cyl(0.097, 0.097, 0.025, 16), toon(0xe0607a, { rough: 0.8 }), 0, 1.83, 0);
+    }
     this.solid(-2.05, -0.9, -1.55, -0.4);
     this.plants = [];
     for (const [x, z] of [[-7.4, -1.4], [7.4, -5.4], [-1.6, -5.5]]) {
@@ -653,7 +717,7 @@ export class World {
     // posters: cheerful, for now
     this.posters = [];
     const poster = (x, z, yaw) => { const p = keep(add(g, new THREE.PlaneGeometry(0.7, 0.98), toon(0xffffff), x, 1.75, z, yaw)); this.posters.push(p); add(S, box(0.76, 1.04, 0.012), toon(0xd8c8b0), x - Math.sin(yaw) * 0.007, 1.75, z - Math.cos(yaw) * 0.007, yaw); };
-    poster(-3.2, -0.165, Math.PI); poster(-4.3, -5.835, 0); poster(7.835, -5.0, -Math.PI / 2); poster(-7.835, -10, Math.PI / 2); poster(7.835, -10, -Math.PI / 2);
+    poster(-2.6, -0.165, Math.PI); poster(-4.3, -5.835, 0); poster(7.835, -5.0, -Math.PI / 2); poster(-7.835, -10, Math.PI / 2); poster(7.835, -10, -Math.PI / 2);
     // a television on the wall
     this.tvCanvas = hasDoc ? document.createElement('canvas') : null;
     if (this.tvCanvas) { this.tvCanvas.width = 256; this.tvCanvas.height = 144; }
@@ -692,7 +756,8 @@ export class World {
     this.pickable(this.chute, { type: 'chute' });
     this.reservoir = keep(new THREE.Group()); this.reservoir.position.set(-2.4, 0.04, -5.35); g.add(this.reservoir);
     add(this.reservoir, cyl(0.42, 0.46, 0.2, 20), M.steelD, 0, 0.1, 0);
-    add(this.reservoir, cyl(0.39, 0.39, 1.5, 20, true), M.glass, 0, 0.95, 0);
+    add(this.reservoir, cyl(0.39, 0.39, 1.5, 20, true), M.jar, 0, 0.95, 0);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; add(this.reservoir, cyl(0.015, 0.015, 1.52, 6), M.steelD, Math.cos(a) * 0.402, 0.95, Math.sin(a) * 0.402); }
     this.resLiquid = add(this.reservoir, cyl(0.37, 0.37, 1, 20), basic(TIER.sp), 0, 0.2, 0); this.resLiquid.scale.y = 0.5; this.resLiquid.position.y = 0.45;
     add(this.reservoir, cyl(0.43, 0.41, 0.15, 20), M.steelD, 0, 1.775, 0);
     for (const s of [-1, 1]) add(this.reservoir, cyl(0.04, 0.04, 1.15, 8), toon(0xc87a40), s * 0.22, 2.42, -0.15);
@@ -764,8 +829,8 @@ export class World {
     const ec = canvasTex(128, 180, (c, w, h) => { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.fillStyle = '#222'; c.textAlign = 'center'; const L = ['E', 'F P', 'T O Z', 'L P E D', 'P E C F D', 'E D F C Z P']; L.forEach((l, i) => { c.font = `bold ${36 - i * 5}px sans-serif`; c.fillText(l, w / 2, 34 + i * 26); }); });
     add(S, box(0.5, 0.7, 0.01), toon(0xffffff, { map: ec }), 0, 1.75, -15.84);
     const tr = new THREE.Group(); tr.position.set(0, 0.04, -8.0); S.add(tr);
-    add(tr, rbox(0.7, 0.03, 0.45, 0.01), M.chrome, 0, 0.85, 0); add(tr, rbox(0.7, 0.03, 0.45, 0.01), M.chrome, 0, 0.35, 0);
-    for (const sx of [-0.32, 0.32]) for (const sz of [-0.2, 0.2]) { add(tr, cyl(0.012, 0.012, 0.81, 6), M.chrome, sx, 0.445, sz); add(tr, sph(0.025, 6, 4), M.dark, sx, 0.025, sz); }
+    add(tr, rbox(0.7, 0.03, 0.45, 0.01), M.steel, 0, 0.85, 0); add(tr, rbox(0.7, 0.03, 0.45, 0.01), M.steel, 0, 0.35, 0);
+    for (const sx of [-0.32, 0.32]) for (const sz of [-0.2, 0.2]) { add(tr, cyl(0.012, 0.012, 0.81, 6), M.steel, sx, 0.445, sz); add(tr, sph(0.025, 6, 4), M.dark, sx, 0.025, sz); }
     for (let k = 0; k < 4; k++) add(tr, cyl(0.025, 0.025, 0.1, 8), toon([0xffd860, 0x9fd8ff, 0xff8ab0, 0xffffff][k]), -0.24 + k * 0.16, 0.915, 0);
     add(tr, box(0.25, 0.008, 0.18), M.paper, 0.1, 0.369, 0.05, 0.3);
     this.solid(-0.4, -8.3, 0.4, -7.7);
@@ -802,8 +867,9 @@ export class World {
     // the jar beside it, with a coloured liquid that rises
     const tank = new THREE.Group(); tank.position.set(0.2, 0, -0.98); S.add(tank);
     add(tank, cyl(0.32, 0.36, 0.18, 18), M.steelD, 0, 0.09, 0);
-    add(tank, cyl(0.3, 0.3, 1.3, 18, true), M.glass, 0, 0.83, 0);
+    add(tank, cyl(0.3, 0.3, 1.3, 18, true), M.jar, 0, 0.83, 0);
     add(tank, cyl(0.32, 0.3, 0.12, 18), M.steelD, 0, 1.54, 0);
+    for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.5; add(tank, cyl(0.013, 0.013, 1.32, 6), M.steelD, Math.cos(a) * 0.312, 0.83, Math.sin(a) * 0.312); }
     for (const y of [0.5, 0.9, 1.3]) add(tank, new THREE.TorusGeometry(0.305, 0.008, 4, 24), M.steelD, 0, y, 0).rotation.x = Math.PI / 2;
     const liquid = keep(add(st, cyl(0.28, 0.28, 1, 18), basic(TIER.sp), 0.2, 0.19, -0.98)); liquid.scale.y = 0.001;
     const bubbles = [];
@@ -971,7 +1037,8 @@ export class World {
       mergeStatic(ls);
       const bulb = keep(add(lp, sph(0.12, 10, 8), basic(0xfff0c0), 0, 3.33, az));
       const pool = keep(add(g, new THREE.CircleGeometry(1, 20), poolMat, x, 0.122, z > 10 ? 13 : 7)); pool.rotation.x = -Math.PI / 2; pool.scale.set(2.6, 0.95, 1); pool.visible = false;
-      const flyer = keep(add(lp, new THREE.PlaneGeometry(0.4, 0.55), toon(0xffffff), 0, 1.5, z > 10 ? -0.068 : 0.068, z > 10 ? Math.PI : 0)); flyer.visible = false;
+      // (a poster on the post faces the pavement, where people walk and stop to read it)
+      const flyer = keep(add(lp, new THREE.PlaneGeometry(0.4, 0.55), toon(0xffffff), 0, 1.5, z > 10 ? 0.068 : -0.068, z > 10 ? 0 : Math.PI)); flyer.visible = false;
       this.lamps.push({ lp, bulb, pool, flyer, broken: false });
       this.solid(x - 0.14, z - 0.14, x + 0.14, z + 0.14);
     }
@@ -990,14 +1057,19 @@ export class World {
     const sgn = new THREE.Group(); sgn.position.set(3.4, 0, 40); sgn.rotation.y = Math.PI; S.add(sgn);
     add(sgn, cyl(0.04, 0.04, 1.6, 6), M.dark, -0.7, 0.8, 0); add(sgn, cyl(0.04, 0.04, 1.6, 6), M.dark, 0.7, 0.8, 0);
     add(sgn, rbox(1.7, 0.85, 0.05, 0.02), M.white, 0, 1.55, 0); add(sgn, box(1.6, 0.76, 0.01), toon(0xffffff, { map: this.townSignTex }), 0, 1.55, 0.03);
+    // (and a welcome on the back, for anyone coming in)
+    this.townSignTex2 = canvasTex(256, 128, () => {});
+    add(sgn, box(1.6, 0.76, 0.01), toon(0xffffff, { map: this.townSignTex2 }), 0, 1.55, -0.03, Math.PI);
     this.solid(2.6, 39.9, 4.2, 40.1);
     this.exit = [[-1.5, 44.5], [-0.5, 44.5], [0.5, 44.5], [1.5, 44.5]];
     // the moving van, for when it's time to go
     const van = this.van = new THREE.Group(); van.position.set(6, 0.03, 9.6); g.add(van);
     add(van, rbox(4.2, 2.0, 2.0, 0.12), M.white, -0.4, 1.4, 0);
     add(van, rbox(1.5, 1.4, 1.95, 0.15), M.pink, 2.45, 1.1, 0);
-    add(van, box(0.05, 0.6, 1.6), basic(0x9fc8e8), 3.2, 1.45, 0);
-    for (const s of [-1, 1]) add(van, box(0.7, 0.5, 0.02), basic(0x9fc8e8), 2.5, 1.45, s * 0.98);
+    // (glass that takes the light and catches the sky, not a flat colour that glows in the dark)
+    const vanGlass = toon(0x4a6478, { rough: 0.1 });
+    add(van, box(0.05, 0.6, 1.6), vanGlass, 3.2, 1.45, 0);
+    for (const s of [-1, 1]) add(van, box(0.7, 0.5, 0.02), vanGlass, 2.5, 1.45, s * 0.98);
     add(van, rbox(0.15, 0.25, 2.0, 0.04), M.steelD, 3.25, 0.5, 0); add(van, rbox(0.15, 0.25, 2.0, 0.04), M.steelD, -2.55, 0.5, 0);
     for (const s of [-0.7, 0.7]) add(van, sph(0.1, 8, 6), basic(0xfff8d0), 3.22, 0.85, s);
     for (const x of [-1.6, 1.0, 2.5]) for (const s of [-1, 1]) { add(van, cyl(0.37, 0.37, 0.22, 16), M.rubber, x, 0.37, s * 0.92).rotation.x = Math.PI / 2; add(van, cyl(0.18, 0.18, 0.23, 12), M.chrome, x, 0.37, s * 0.92).rotation.x = Math.PI / 2; }
@@ -1057,6 +1129,7 @@ export class World {
   setTownName(name) {
     this.townName = name; this.drawBloomSign(name);
     this.townSignTex?.redraw((c, w, h) => { c.fillStyle = '#fffaf2'; c.fillRect(0, 0, w, h); c.fillStyle = '#3a6a5a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '600 22px Fredoka, sans-serif'; c.fillText('You are leaving', w / 2, 30); c.font = 'bold 38px Fredoka, sans-serif'; c.fillText(name, w / 2, 70); c.font = '600 20px Fredoka, sans-serif'; c.fillText('Come back soon!', w / 2, 106); });
+    this.townSignTex2?.redraw((c, w, h) => { c.fillStyle = '#fffaf2'; c.fillRect(0, 0, w, h); c.fillStyle = '#3a6a5a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '600 22px Fredoka, sans-serif'; c.fillText('Welcome to', w / 2, 30); c.font = 'bold 38px Fredoka, sans-serif'; c.fillText(name, w / 2, 70); c.fillStyle = '#e0607a'; c.font = '600 18px Fredoka, sans-serif'; c.fillText('Please drive carefully', w / 2, 106); });
   }
 
   buildHouse(g, S, x, z, color, i) {
@@ -1083,13 +1156,19 @@ export class World {
     for (const [wx, wy] of [[-2.2, 1.45], [2.2, 1.45], [-2.2, 2.55], [2.2, 2.55]]) {
       const w = add(h, box(1.0, 0.8, 0.04), basic(0x9fc8e8), wx, wy, front - 0.02);
       for (const [ww, hh, dx, dy] of [[1.14, 0.07, 0, 0.435], [1.2, 0.08, 0, -0.44], [0.07, 0.8, 0.535, 0], [0.07, 0.8, -0.535, 0], [0.05, 0.8, 0, 0], [1.0, 0.04, 0, 0]]) add(h, box(ww, hh, 0.07), M.white, wx + dx, wy + dy, front - 0.045);
-      if (wy < 2) { add(h, rbox(1.1, 0.18, 0.22, 0.03), M.pot, wx, wy - 0.57, front - 0.13); for (let k = 0; k < 4; k++) add(h, sph(0.07, 7, 5), toon([0xff8ab0, 0xffd860, 0xb8a0ff, 0xffffff][(k + i) % 4]), wx - 0.36 + k * 0.24, wy - 0.42, front - 0.13); }
+      // a window box: soil, a row of leafy plants, and little flowers dotted over them
+      if (wy < 2) {
+        const FM = this.boxFlowerM || (this.boxFlowerM = { leaf: [toon(0x4a8a4a, { rough: 0.7 }), toon(0x5fa05a, { rough: 0.7 })], fl: [0xff8ab0, 0xffd860, 0xb8a0ff, 0xffffff, 0xff6a7a].map((c) => toon(c, { rough: 0.6 })), mid: toon(0xffc040, { rough: 0.6 }) });
+        add(h, rbox(1.1, 0.18, 0.22, 0.03), M.pot, wx, wy - 0.57, front - 0.13); add(h, box(1.02, 0.01, 0.15), M.soil, wx, wy - 0.478, front - 0.13);
+        for (let k = 0; k < 7; k++) add(h, sph(0.075, 8, 6), FM.leaf[k % 2], wx - 0.42 + k * 0.14, wy - 0.45 + (k % 2) * 0.012, front - 0.13 + ((k * 3) % 2 - 0.5) * 0.04).scale.set(1.25, 0.75, 1);
+        for (let k = 0; k < 11; k++) { const fx = wx - 0.45 + k * 0.09, fy = wy - 0.395 + ((k * 5) % 3) * 0.018, fz = front - 0.13 + ((k * 7) % 3 - 1) * 0.05; add(h, sph(0.032, 7, 5), FM.fl[(k + i * 2) % 5], fx, fy, fz).scale.y = 0.6; add(h, sph(0.012, 5, 4), FM.mid, fx, fy + 0.016, fz); }
+      }
       const boards = keep(new THREE.Group()); boards.position.set(x + wx, wy, z + front - 0.12); g.add(boards); boards.visible = false;
       for (const [rz, y, dz] of [[0.3, 0.15, 0], [-0.25, -0.15, -0.04]]) { const b = add(boards, box(1.3, 0.16, 0.035), toon(0x8a6a4a), 0, y, dz); b.rotation.z = rz; }
       windows.push({ w, boards });
     }
     // a hedge and a mailbox
-    for (const s of [-1, 1]) { add(h, uvw(rbox(1.8, 0.7, 0.6, 0.2), 0, 0, 0, 0.6), this.hedgeM || (this.hedgeM = sway(toon(new THREE.Color(this.pal.leaf).lerp(new THREE.Color(0x3a6a3a), 0.6).getHex(), { map: leafT }), 0.02, 0.2)), s * 2.3, 0.35, front - 0.6); this.solid(x + s * 2.3 - 0.9, z + front - 0.9, x + s * 2.3 + 0.9, z + front - 0.3); }
+    for (const s of [-1, 1]) { add(h, uvw(rbox(1.8, 0.7, 0.6, 0.2), 0, 0, 0, 0.6), this.hedgeM || (this.hedgeM = sway(toon(new THREE.Color(this.pal.leaf).lerp(new THREE.Color(0x3a6a3a), this.pal.name === 'autumn' ? 0.85 : 0.6).getHex(), { map: leafT }), 0.02, 0.2)), s * 2.3, 0.35, front - 0.6); this.solid(x + s * 2.3 - 0.9, z + front - 0.9, x + s * 2.3 + 0.9, z + front - 0.3); }
     const mb = new THREE.Group(); mb.position.set(1.1, 0, front - 2.0); h.add(mb);
     add(mb, cyl(0.04, 0.04, 1.0, 6), M.woodD, 0, 0.5, 0); add(mb, rbox(0.22, 0.24, 0.42, 0.06), toon([0x3a6a8a, 0xe0607a, 0x6a6a6a, 0x4a7a4a][i]), 0, 1.1, 0); add(mb, box(0.02, 0.18, 0.04), toon(0xd83a3a), 0.12, 1.2, 0.1);
     this.solid(x + 0.95, z + front - 2.15, x + 1.25, z + front - 1.85);
@@ -1101,7 +1180,9 @@ export class World {
     const n = this.night;
     for (const H of this.houses) {
       const lit = n && H.home > 0;
-      H.windows.forEach((w, k) => w.w.material.color.set(w.boards.visible ? 0x2a2a30 : lit && (k < 2 || H.home > 1) ? 0xffd890 : n ? 0x1a2030 : 0x9fc8e8));
+      // (unlit, a window shows the sky it reflects: blue on a fine day, greyer as the weather turns, dim under the gloom)
+      const day = this.act >= 3 ? 0x4c4650 : this.act === 2 ? 0x8aa2b4 : 0x9fc8e8;
+      H.windows.forEach((w, k) => w.w.material.color.set(w.boards.visible ? 0x2a2a30 : lit && (k < 2 || H.home > 1) ? 0xffd890 : n ? 0x1a2030 : day));
       H.door.doorway.material.color.set(lit ? 0x8a6a40 : 0x2a2220);
     }
   }
@@ -1641,12 +1722,19 @@ export class World {
     if (this.bright) { this.hemi.intensity = Math.max(this.hemi.intensity, 1.0); this.scene.fog.near = 400; this.scene.fog.far = 500; }
     if (this.noRender || this.covered2d) return;
     // less light from the sky indoors
+    // (indoors the sky only comes in at the windows: less of it, and more plain fill from the lights instead)
+    const inside = p.x > -8 && p.x < 8 && p.z < 0.15 && p.z > -16;
+    this.inK = (this.inK ?? (inside ? 1 : 0)) + ((inside ? 1 : 0) - (this.inK ?? 0)) * Math.min(1, dt * 3);
+    const day = this.hemiBase !== undefined ? this.hemiBase / 0.34 : 1;
+    // (what's in your hand is lit like where you're standing: dimmer at dusk and after dark, unless you're indoors under the lights)
+    const lk = this.bright ? 1 : Math.max(0.4, day) + ((this.act >= 3 ? 0.8 : 1) - Math.max(0.4, day)) * this.inK;
+    this.heldHemi.intensity = 1.4 * lk; this.heldDir.intensity = 0.8 * lk; this.heldScene.environmentIntensity = lk;
     if (this.scene.environment) {
-      // (indoors the sky only comes in at the windows: less of it, and more plain fill from the lights instead)
-      const inside = p.x > -8 && p.x < 8 && p.z < 0.15 && p.z > -16, k = Math.min(1, dt * 3);
-      this.inK = (this.inK ?? (inside ? 1 : 0)) + ((inside ? 1 : 0) - (this.inK ?? 0)) * k;
-      this.scene.environmentIntensity = 0.52 - this.inK * 0.32;
-      if (!this.bright && this.hemiBase !== undefined) { this.hemi.intensity = this.hemiBase * (1 + this.inK * 1.7); this.hemi.groundColor.copy(this.hemiG0 || (this.hemiG0 = this.hemi.groundColor.clone())).lerp(_gc.set(0xe8dccc), this.inK); }
+      // (inside, the light all round comes from the room itself: its walls, ceiling and lamps)
+      const envT = this.inK > 0.5 && this.envInRT ? this.envInRT.texture : this.envRT?.texture;
+      if (envT && this.scene.environment !== envT) this.scene.environment = this.heldScene.environment = envT;
+      this.scene.environmentIntensity = 0.52 + (0.2 * day - 0.52) * this.inK;
+      if (!this.bright && this.hemiBase !== undefined) { this.hemi.intensity = this.hemiBase * (1 + this.inK * 0.42); this.hemi.groundColor.copy(this.hemiG0 || (this.hemiG0 = this.hemi.groundColor.clone())).lerp(_gc.set(0xe8dccc), this.inK); }
     }
     // on a slower machine, give up the costliest after-effects one by one rather than the frame rate
     if (this.post && !window.__noAdapt) {
