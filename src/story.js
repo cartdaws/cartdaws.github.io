@@ -65,6 +65,7 @@ export const ACT2 = [
   'The Wellness Study opens its doors.',
   'People can give so much more than flowers ever could.',
   'A comfy chair is waiting in the back room. Volunteers will come in from the road and wait in reception. Bring one to it.',
+  'They love a little present while they wait: a flower, a teddy, a glowcap. Happy volunteers give so much more.',
   'They are paid in biscuits. They are very happy to help.',
   'Mostly.',
 ];

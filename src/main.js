@@ -329,7 +329,7 @@ const heading = (i) => people.some((p) => p.machine === i && p.state === 'goto')
 function seatPerson(p, i) {
   const m = s.machines[i], w = mach(i);
   if (m.cur && !m.cur.who) { m.hop.unshift({ k: m.cur.k }); m.cur = null; }
-  m.hop.unshift({ k: s.act >= 3 ? 'deep' : 'person', who: who(p) });
+  m.hop.unshift({ k: s.act >= 3 ? 'deep' : 'person', who: who(p), gift: p.gift || 0 });
   if (p.seat) { p.seat.taken = null; p.seat = null; }
   if (p.chat) town.endChat(p.chat, false);
   p.state = 'seated'; p.machine = i; p.hold(null); p.gest = null; p.task = null; p.plan = [];
@@ -436,7 +436,7 @@ function renderBoard() {
   $('bw-sp').textContent = fmt(s.sparkle); $('bw-joy').textContent = fmt(s.joy); $('bw-soul').textContent = fmt(s.soul); $('bw-fi').textContent = fmt(s.findings);
   $('bw-joyw').hidden = s.act < 2; $('bw-soulw').hidden = s.act < 3; $('bw-fiw').hidden = !s.moves && !s.findings;
   const vis = NODES.filter((n) => E.nodeVisible(s, n) && (n.req.length === 0 || n.req.some((r) => E.lvl(s, r) > 0)));
-  const sig = s.act + vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0)).join('') + selected;
+  const sig = s.act + vis.map((n) => n.id + E.lvl(s, n.id) + (E.canBuy(s, n) ? 1 : 0) + (E.afford(s, n) ? 1 : 0)).join('') + selected;
   if (selected) showDetail(selected);
   if (sig === boardSig) return;
   boardSig = sig;
@@ -447,12 +447,12 @@ function renderBoard() {
   const fresh = seenNodes.size > 0;
   for (const n of vis) {
     const el = document.createElement('div');
-    const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n);
-    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : s[n.cur] < cost ? ' poor' : ' ready'}${n.keep && n.cur !== 'findings' ? ' gate' : ''}${selected === n.id ? ' sel' : ''}${fresh && !seenNodes.has(n.id + unlocked) ? ' new' : ''}`;
+    const l = E.lvl(s, n.id), unlocked = E.nodeUnlocked(s, n), max = l >= n.max, cost = E.nodeCost(s, n), c2 = E.nodeCost2(s, n);
+    el.className = `nd ${n.cur}${!unlocked ? ' locked' : max ? ' max' : !E.afford(s, n) ? ' poor' : ' ready'}${n.keep && n.cur !== 'findings' ? ' gate' : ''}${selected === n.id ? ' sel' : ''}${fresh && !seenNodes.has(n.id + unlocked) ? ' new' : ''}`;
     seenNodes.add(n.id + unlocked);
     el.dataset.id = n.id;
     const [x, y] = nodePos(n); el.style.left = x + 'px'; el.style.top = y + 'px';
-    el.innerHTML = `<div class="nm">${unlocked ? pick(n.name, s.act) : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'done' : ''}</div><div class="cs">${max ? '✓' : unlocked ? `${fmt(cost)} ${CUR[n.cur]}` : ''}</div>`;
+    el.innerHTML = `<div class="nm">${unlocked ? pick(n.name, s.act) : '???'}</div><div class="lv">${n.max > 1 ? `${l} / ${n.max}` : l ? 'done' : ''}</div><div class="cs">${max ? '✓' : unlocked ? `${fmt(cost)} ${CUR[n.cur]}${c2 ? ` + ${fmt(c2)} ✦` : ''}` : ''}</div>`;
     treeEl.appendChild(el);
   }
 }
@@ -486,7 +486,8 @@ function showTip(id, e) {
 function showDetail(id) {
   const n = NODE[id], d = $('detail'); if (!n) return;
   const unlocked = E.nodeUnlocked(s, n), l = E.lvl(s, id), max = l >= n.max, cost = E.nodeCost(s, n);
-  $('dtext').innerHTML = tipHtml(id) + (unlocked && !max ? `<br><span class="cost">${fmt(cost)} ${CUR[n.cur]}</span>` : '');
+  const c2 = E.nodeCost2(s, n);
+  $('dtext').innerHTML = tipHtml(id) + (unlocked && !max ? `<br><span class="cost">${fmt(cost)} ${CUR[n.cur]}${c2 ? ` and ${fmt(c2)} sparkle` : ''}</span>` : '');
   $('dbuy').disabled = !unlocked || max || !E.canBuy(s, n); $('dbuy').textContent = max ? 'Done' : 'Buy';
   $('dbuy10').hidden = n.max <= 1 || max; $('dbuy10').disabled = !E.canBuy(s, n);
   d.hidden = false;
@@ -755,6 +756,7 @@ function lookPerson(ndc = null) {
 function personPrompt(q) {
   if (q.state === 'escape') return `Grab ${q.name}`;
   if (followers().length >= E.stat(s, 'sack')) return `${q.name}`;
+  if (q.state === 'waiting' && q.wish && !q.gift) return hasWish(q) >= 0 ? `Give ${q.name} the ${wishName(q.wish)}` : `Bring ${q.name} with you (would love ${/^[aeiou]/.test(wishName(q.wish)) ? 'an' : 'a'} ${wishName(q.wish)})`;
   if (q.state === 'waiting' || (q.state === 'goto' && q.volunteer)) return `Bring ${q.name} with you`;
   if (q.pale) return `${q.name}`;
   if (E.stat(s, 'invite') && s.act >= 2) return `Invite ${q.name}`;
@@ -763,6 +765,7 @@ function personPrompt(q) {
 function useOnPerson(q) {
   const follow = () => { if (q.chat) town.endChat(q.chat, false); if (q.seat) { q.seat.taken = null; q.seat = null; } if (q.task?.seat) q.task.seat.taken = null; if (q.task?.sw) q.task.sw.userData.rider = null; q.task = null; q.plan = []; q.state = 'follow'; q.slot = followers().length - 1; q.hold(null); };
   if (q.state === 'escape') { follow(); q.fought = false; q.grabbed = true; s.caught++; audio.hurt(); bubbleSay(q, S.rand(['"No!"', '"Please, let go!"', '"I just want to go home."']), 'shout'); town.witness('grab', q.name); return; }
+  if (q.state === 'waiting' && q.wish && !q.gift && giveGift(q)) return;
   if (followers().length >= E.stat(s, 'sack')) { hint('You can\'t bring any more at once.', 2); return; }
   if (q.state === 'waiting' || q.volunteer) { follow(); bubbleSay(q, S.rand(['"Oh! My turn?"', '"Lead the way, doctor."', '"Is it going to hurt?"'])); return; }
   if (q.pale) { town.talkTo(q); return; }
@@ -972,12 +975,58 @@ function findSeat(p) {
   const seat = world.seats.slice(0, E.stat(s, 'waiting')).find((st) => !st.taken);
   if (!seat) { p.state = 'life'; p.volunteer = false; p.plan = []; p.task = null; return; }
   seat.taken = p.id; p.seat = seat;
-  goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.07, seat.z - Math.cos(seat.yaw) * 0.07, seat.yaw, seat.top); });
+  goTo(p, 'seat' + world.seats.indexOf(seat), [seat.front.x, seat.front.z], (q) => { q.state = 'waiting'; q.sitAt(seat.x - Math.sin(seat.yaw) * 0.07, seat.z - Math.cos(seat.yaw) * 0.07, seat.yaw, seat.top); startWaiting(q); });
+}
+// everyone waiting in reception would love a little something: a gift makes their session worth far more
+// (and they won't run off). They won't wait for ever, though.
+const WISHES = ['flower', 'flower', 'flower', 'toy', 'toy', 'toy', 'shroom', 'shroom', 'musicbox'];
+const patience = () => (s.act >= 3 ? 75 : 95);
+const wishName = (k) => ITEMS[k].name;
+const hasWish = (q) => s.carry.findIndex((k) => k === q.wish || (E.golden(k) && k.slice(1) === q.wish));
+function wishLine(q) {
+  const n = wishName(q.wish), a = /^[aeiou]/.test(n) ? 'an' : 'a';
+  if (s.act >= 3) return S.rand([`"Could I hold ${a} ${n}? Just to hold."`, `"Is there ${a} ${n}? It would help."`, `"I'd feel better with ${a} ${n}."`]);
+  return S.rand([`"Ooh, I'd love ${a} ${n} while I wait!"`, `"Is there ${a} ${n} anywhere? I love those."`, `"${n[0].toUpperCase() + n.slice(1)}s make me so happy."`, `"I don't suppose you have ${a} ${n}?"`]);
+}
+function startWaiting(q) {
+  if (q.wish === undefined) { q.wish = WISHES[Math.floor(Math.random() * (s.act >= 2 ? WISHES.length : 8))]; q.gift = 0; }
+  q.waitT = q.waitT || 0; q.wishT = 0;
+  bubbleSay(q, wishLine(q));
+  if (!s.seen.wish) { s.seen.wish = 1; log(`${q.name} would love ${/^[aeiou]/.test(wishName(q.wish)) ? 'an' : 'a'} ${wishName(q.wish)}. Bring one from town and give it to them: a happy volunteer gives twice the joy and never runs off.`, 'good', 12); }
+}
+function waitingRoom(dt) {
+  for (const q of people) {
+    if (q.state !== 'waiting' || q.wish === undefined) continue;
+    q.waitT += dt; q.wishT += dt;
+    const left = patience() - q.waitT;
+    if (!q.gift) q.face = left < patience() * 0.35 ? 'worried' : 'neutral';
+    if (!q.gift && q.wishT > 16 && left > 0) { q.wishT = 0; if (Math.random() < 0.6) bubbleSay(q, left < 25 ? S.rand(['"I can\'t wait much longer."', '"Is it nearly my turn?"', '"Maybe I should go..."']) : wishLine(q)); }
+    if (left <= 0 && !q.gift) {
+      // tired of waiting: off home
+      if (q.seat) { q.seat.taken = null; q.seat = null; }
+      q.volunteer = false; q.face = 'sad'; speak(q, S.rand(['"I\'ve waited long enough."', '"Maybe another day."', '"Nobody even said hello."']));
+      if (q.rid >= 0) town.note(q.rid, 'tired');
+      goTo(q, 'out', [0, 5], (z) => { z.state = 'life'; z.plan = []; z.task = null; z.outT = 0; z.outFor = 120; });
+      s.left = (s.left || 0) + 1;
+      if (!s.seen.left) { s.seen.left = 1; log(`${q.name} got tired of waiting and went home. Seat people sooner, or give them what they'd like.`, 'bad', 9); }
+    }
+  }
+}
+function giveGift(q) {
+  const i = hasWish(q); if (i < 0) return false;
+  const k = s.carry.splice(i, 1)[0], gold = E.golden(k);
+  q.gift = q.wish === 'musicbox' ? 4 : gold ? 3 : 2; q.face = 'laugh'; q.waitT = 0;
+  world.fly(k, 'hand', new THREE.Vector3(q.x, 1.0, q.z), 0.35, () => world.burst(q.x, 1.2, q.z, 0xff8ab0, 12, 1.6), 0.4);
+  audio.giggle(); audio.chime(); job('gift');
+  bubbleSay(q, S.rand(s.act >= 3 ? ['"Thank you. Thank you."', '"I\'ll hold on to it."', '"It smells like home."'] : ['"For me? Oh, thank you!"', '"I love it!"', '"You\'re the nicest doctor."', '"This is the best clinic ever!"']));
+  floatText({ x: q.x, y: 1.6, z: q.z }, `×${q.gift} joy`, 'joy');
+  return true;
 }
 function checkin() {
   if (!E.stat(s, 'checkin')) return;
   for (const p of people) {
     if (p.state !== 'waiting') continue;
+    if (!p.gift && (p.waitT || 0) < 35) continue; // (they wait a little while in case you've something for them)
     const i = s.machines.findIndex((m, k) => k < E.chairs(s) && !personIn(m) && !heading(k));
     if (i < 0) return;
     if (p.seat) { p.seat.taken = null; p.seat = null; }
@@ -991,7 +1040,7 @@ function escapes(dt) {
   const rate = 0.005 * E.stat(s, 'escape') * (s.act >= 3 ? 1.5 : 1);
   for (let i = 0; i < E.chairs(s); i++) {
     const m = s.machines[i];
-    if (!m.cur?.who || Math.random() > rate) continue;
+    if (!m.cur?.who || m.cur.gift || Math.random() > rate) continue;
     const p = byId.get(m.cur.who.id); m.cur = null;
     if (!p) continue;
     p.state = 'escape'; p.machine = -1; p.fought = false; p.timer = 0; p.face = 'scared';
@@ -1186,7 +1235,13 @@ function goalText() {
   if (s.carry.length >= bag()) return 'Pockets full. Load a centrifuge in the back room';
   const cheap = NODES.filter((n) => E.nodeVisible(s, n) && E.nodeUnlocked(s, n) && E.lvl(s, n.id) < n.max && n.cur !== 'findings').map((n) => [n, E.nodeCost(s, n)]).filter(([n, c]) => s[n.cur] >= c);
   if (cheap.length && s.sparkle >= 10) return 'Something on the clinic plan is ready to buy';
-  if (s.act >= 2 && people.some((q) => q.state === 'waiting') && !E.stat(s, 'checkin')) return 'Someone is waiting in reception';
+  if (s.act >= 2) {
+    const wq = people.find((q) => q.state === 'waiting' && q.wish && !q.gift && hasWish(q) >= 0);
+    if (wq) return `Give ${wq.name} the ${wishName(wq.wish)} in reception`;
+    const wq2 = people.filter((q) => q.state === 'waiting' && q.wish && !q.gift).sort((a, b) => b.waitT - a.waitT)[0];
+    if (wq2) return `${wq2.name} would love ${/^[aeiou]/.test(wishName(wq2.wish)) ? 'an' : 'a'} ${wishName(wq2.wish)} (${Math.max(0, Math.ceil(patience() - wq2.waitT))}s)`;
+    if (people.some((q) => q.state === 'waiting') && !E.stat(s, 'checkin')) return 'Someone is waiting in reception';
+  }
   if (s.carry.length) return 'Put what you carry in a centrifuge';
   if (s.spin.some((m, i) => i < E.spins(s) && m.tank.n > 0) && !E.stat(s, 'pipes')) return 'Take a jar from a centrifuge to the still';
   if (E.canMove(s) && E.willing(s) < 0.35) return 'The van outside can move the clinic';
@@ -1274,7 +1329,7 @@ function frame(dt) {
   if ((pFieldT -= dt) <= 0 && (pc !== pCell || !pField)) { pCell = pc; pFieldT = 0.25; pField = world.bfs([[p.x, p.z]]); }
   ctx.flee = E.stat(s, 'flee'); ctx.locks = E.stat(s, 'locks'); ctx.hunt = E.stat(s, 'hunt');
   clockT += dt; ctx.people = people;
-  town.update(dt); arrivals(dt); escapes(dt); helper.update(dt);
+  town.update(dt); arrivals(dt); escapes(dt); waitingRoom(dt); helper.update(dt);
   // carrying someone through town is noticed
   if (carryBody && !world.inside() && (witT -= dt) <= 0) { witT = 1; town.witness('body', carryBody.name); }
   if ((guideT -= dt) <= 0) { guideT = 1; guide(); checkin(); syncChairs(); showBought(); }

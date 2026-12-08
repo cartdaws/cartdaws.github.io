@@ -36,16 +36,19 @@ export const chairs = (s) => (s.act >= 2 ? Math.min(MAX_CHAIRS, stat(s, 'machine
 export const spins = (s) => Math.min(MAX_SPIN, stat(s, 'spinners'));
 
 export const nodeCost = (s, n) => Math.ceil(n.base * n.g ** lvl(s, n.id));
+// some upgrades also need sparkle (the people's side of the plan runs on it too)
+export const nodeCost2 = (s, n) => (n.sp2 ? Math.ceil(n.sp2 * (n.g2 || n.g) ** lvl(s, n.id)) : 0);
+export const afford = (s, n) => s[n.cur] >= nodeCost(s, n) && s.sparkle >= nodeCost2(s, n);
 export function nodeVisible(s, n) {
   if (n.act > s.act) return false;
   if (n.cur === 'findings' && !s.moves && !s.findings) return false;
   return true;
 }
 export const nodeUnlocked = (s, n) => nodeVisible(s, n) && n.req.every((r) => lvl(s, r) > 0);
-export const canBuy = (s, n) => nodeUnlocked(s, n) && lvl(s, n.id) < n.max && s[n.cur] >= nodeCost(s, n);
+export const canBuy = (s, n) => nodeUnlocked(s, n) && lvl(s, n.id) < n.max && afford(s, n);
 export function buy(s, id) {
   const n = NODE[id]; if (!canBuy(s, n)) return false;
-  s[n.cur] -= nodeCost(s, n); s.up[id] = lvl(s, id) + 1;
+  s.sparkle -= nodeCost2(s, n); s[n.cur] -= nodeCost(s, n); s.up[id] = lvl(s, id) + 1;
   return true;
 }
 
@@ -133,13 +136,13 @@ export function step(s, dt, ev = []) {
     if (m.body) continue;
     if (!m.cur) {
       const nx = m.hop.shift();
-      if (nx) m.cur = { k: nx.k, who: nx.who || null, t: 0, dur: duration(s, nx.k) };
+      if (nx) m.cur = { k: nx.k, who: nx.who || null, gift: nx.gift || 0, t: 0, dur: duration(s, nx.k) };
     }
     if (m.cur && m.tank.n < cap) {
       m.cur.t += dt;
       if (m.cur.t >= m.cur.dur) {
-        const c = m.cur, v = value(s, c.k);
-        m.tank.n++; m.tank.sp += v.sp; m.tank.joy += v.joy; m.tank.soul += v.soul;
+        const c = m.cur, v = value(s, c.k), gm = c.gift || 1; // (someone given what they wished for gives far more)
+        m.tank.n++; m.tank.sp += v.sp; m.tank.joy += v.joy * gm; m.tank.soul += v.soul * gm;
         m.cur = null;
         if (isPerson(c.k)) {
           s.people++; s.drained++; s.fear += c.k === 'deep' ? 2 : 1;

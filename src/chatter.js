@@ -116,6 +116,7 @@ export const NOTES = {
   drained: ['Session done. Seems tired.', 'Session done. Didn\'t recognise me after.', 'Session done. Very quiet now.', 'Good yield. Went home slowly.'],
   missing: ['Nothing left to file.', 'File closed.', 'Good yield.'],
   fled: ['Ran. Left town. Will talk.', 'Got away.'],
+  tired: ['Got tired of waiting. Went home.', 'Left before their turn.'],
   friend: ['Keeps asking about {x}.', 'Putting up posters for {x}.', 'Cries in the street. About {x}.'],
   saw: ['Saw me. Knows.', 'Saw everything.'],
   pale3: ['Stands outside the clinic most days.', 'Waits by the door. For what?'],

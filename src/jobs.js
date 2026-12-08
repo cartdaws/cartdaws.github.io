@@ -22,6 +22,7 @@ export const JOBS = {
   self: { text: (g) => `Use the test chair ${g} times`, ok: (s) => E.stat(s, 'self') > 0, goal: () => r(1, 2), w: 1 },
   chute: { text: (g) => `Drop ${g} things down the chute`, ok: (s) => E.stat(s, 'chute') > 0, goal: (s) => round(Math.max(10, E.stat(s, 'bag') * r(2, 4))), w: 2 },
   wind: { text: () => 'Wind up your helper', ok: (s) => E.stat(s, 'helper') > 0, goal: () => 1, w: 1 },
+  gift: { text: (g, a) => (a >= 3 ? `Calm ${g} of them with something they asked for` : `Give ${g} volunteers what they wish for`), ok: (s) => s.act >= 2, goal: () => r(2, 3), w: 3 },
   seat: { text: (g, a) => (a >= 3 ? `Bring in ${g} more` : `Seat ${g} volunteers in a chair`), ok: (s) => s.act >= 2, goal: () => r(2, 3), w: 3 },
 };
 
@@ -40,7 +41,7 @@ export function newJob(s, have = []) {
   let x = Math.random() * tot, t = types[0];
   for (const k of types) { x -= JOBS[k].w; if (x <= 0) { t = k; break; } }
   const goal = JOBS[t].goal(s);
-  const cur = t === 'seat' ? (s.act >= 3 ? 'soul' : 'joy') : 'sparkle';
+  const cur = t === 'seat' || t === 'gift' ? (s.act >= 3 ? 'soul' : 'joy') : 'sparkle';
   const hard = t === 'earn' ? 0.75 : t === 'gold' ? 1.6 : t === 'plant' || t === 'wind' ? 0.45 : 0.95;
   const reward = round(cheapest(s, cur, 1) * hard * (0.85 + Math.random() * 0.3));
   return { t, goal, n: 0, cur, reward, id: Math.random().toString(36).slice(2, 8) };
