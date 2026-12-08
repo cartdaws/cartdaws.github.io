@@ -50,7 +50,7 @@ function load() {
 let s = load();
 if (!Array.isArray(s.res) || !s.res.length) s.res = newRoster(s.town);
 if (!s.flyers) s.flyers = {};
-const prefs = (() => { const p = { sens: 1, vol: 0.9, quality: isTouchDevice() ? 'low' : 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
+const prefs = (() => { const p = { sens: 1, vol: 0.9, music: 0.8, quality: isTouchDevice() ? 'low' : 'high' }; try { Object.assign(p, JSON.parse(store.get(PREFS) || '{}')); } catch { /* ignore */ } return p; })();
 const savePrefs = () => store.set(PREFS, JSON.stringify(prefs));
 let saveBlocked = false;
 function save() {
@@ -150,7 +150,7 @@ function darkLines(lines, then, gap = 2300) {
 function darkButton(text, fn) { const b = document.createElement('button'); b.className = 'big'; b.textContent = text; b.onclick = () => { b.remove(); $('dark').classList.add('gone'); fn(); }; $('dark').appendChild(b); }
 
 // ---------------------------------------------------------------- the world
-const audio = new Audio(); audio.setVolume(prefs.vol);
+const audio = new Audio(); audio.setVolume(prefs.vol); audio.setMusicVolume(prefs.music);
 const input = new Input($('view'), $('touch'));
 input.ignore += ', #board, #settingsbtn, #planbtn, #log, #side';
 let world = null;
@@ -1081,12 +1081,13 @@ function ending() {
 
 // ---------------------------------------------------------------- settings
 $('settingsbtn').addEventListener('click', () => {
-  $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('quality').value = prefs.quality;
+  $('sens').value = prefs.sens; $('vol').value = prefs.vol; $('musvol').value = prefs.music; $('quality').value = prefs.quality;
   $('controls').textContent = CTL_TEXT[input.device] || CTL_TEXT.keyboard;
   openModal('settings');
 });
 $('sens').addEventListener('input', (e) => { prefs.sens = +e.target.value; savePrefs(); });
 $('vol').addEventListener('input', (e) => { prefs.vol = +e.target.value; audio.setVolume(prefs.vol); savePrefs(); });
+$('musvol').addEventListener('input', (e) => { prefs.music = +e.target.value; audio.setMusicVolume(prefs.music); savePrefs(); });
 $('quality').addEventListener('change', (e) => { prefs.quality = e.target.value; savePrefs(); hint('Takes effect next time the game opens.', 3); });
 $('wipe').addEventListener('click', () => { $('settings').hidden = true; confirmBox('Start again from the very beginning? Everything will be gone.', () => { saveBlocked = true; store.del(KEY); location.reload(); }); });
 addEventListener('keydown', (e) => {

@@ -1,8 +1,55 @@
 // Everything audible, synthesised: a cheerful little tune, the hum of the chairs,
 // the wind outside, and the noises things make.
 const TUNE = [72, 76, 79, 76, 77, 74, 72, 0, 74, 77, 81, 79, 76, 72, 74, 0, 72, 76, 79, 84, 81, 79, 77, 0, 76, 74, 72, 74, 76, 72, 72, 0];
+
+// ---- the music: a new little song each time, then a quiet spell, so it never loops the same way twice
+const MAJOR = [0, 2, 4, 5, 7, 9, 11], MINOR = [0, 2, 3, 5, 7, 8, 10];
+// chord roots, as steps of the scale, one per bar
+const PROGS = [[0, 5, 3, 4], [0, 3, 1, 4], [5, 3, 0, 4], [0, 4, 5, 3], [3, 4, 2, 5], [0, 2, 3, 4], [0, 5, 1, 4], [3, 0, 4, 0], [0, 3, 0, 4], [5, 4, 3, 4], [1, 4, 0, 5], [0, 1, 3, 4]];
+// rhythms for a bar of eight quavers: 1 = a note starts here
+const RHY = [[1, 0, 1, 0, 1, 0, 1, 0], [1, 0, 0, 0, 1, 0, 1, 1], [1, 1, 1, 0, 1, 0, 0, 0], [1, 0, 1, 1, 1, 0, 0, 0], [1, 0, 0, 1, 0, 0, 1, 0], [1, 0, 0, 0, 1, 0, 0, 0], [0, 0, 1, 0, 1, 0, 1, 0], [1, 1, 0, 1, 1, 0, 1, 0], [1, 0, 0, 0, 0, 0, 1, 0], [1, 0, 1, 0, 0, 0, 0, 0]];
+const FORMS = [['A', 'A', 'B', 'A'], ['A', 'B', 'A', 'B', 'C', 'A'], ['A', 'A', 'B', 'B', 'A'], ['A', 'B', 'C', 'A'], ['I', 'A', 'B', 'A', 'B'], ['A', 'B', 'B', 'A', 'C', 'C', 'A']];
+const LEADS = ['bell', 'flute', 'marimba', 'glock', 'whistle'];
+const pick = (r, a) => a[Math.floor(r() * a.length)];
+function makeSong(r, act, night, first) {
+  const minor = act >= 2 ? r() < 0.6 : r() < 0.15;
+  const scale = minor ? MINOR : MAJOR, key = pick(r, [60, 62, 65, 67, 58, 63, 64]);
+  const bpm = (act >= 2 ? 72 + r() * 26 : 90 + r() * 36) * (night ? 0.85 : 1);
+  const progs = { A: pick(r, PROGS), B: pick(r, PROGS), C: pick(r, PROGS), I: [0, 0, 4, 4] };
+  // a phrase: four bars of notes over a progression. Notes are scale steps, kept near the last one, landing on the chord on strong beats
+  const phrase = (prog, seed) => {
+    const bars = []; let last = seed ?? (2 + Math.floor(r() * 4));
+    const motif = [pick(r, RHY), pick(r, RHY)];
+    for (let b = 0; b < 4; b++) {
+      const rh = b === 3 ? pick(r, [[1, 0, 0, 0, 0, 0, 0, 0], [1, 0, 1, 0, 1, 0, 0, 0], [1, 0, 0, 0, 1, 0, 0, 0]]) : motif[b % 2], root = prog[b], notes = [];
+      for (let e = 0; e < 8; e++) {
+        if (!rh[e]) { notes.push(null); continue; }
+        if (e % 4 === 0) { const ct = [root, root + 2, root + 4, root + 7].map((d) => d + 7 * Math.round((last - d) / 7)); last = ct.reduce((a, d) => (Math.abs(d - last) < Math.abs(a - last) ? d : a)); }
+        else last += pick(r, [-2, -1, -1, 1, 1, 2, 0]);
+        last = Math.max(-2, Math.min(10, last));
+        let len = 1; while (e + len < 8 && !rh[e + len]) len++;
+        notes.push({ d: last, len });
+      }
+      bars.push(notes);
+    }
+    return bars;
+  };
+  const mel = { A: phrase(progs.A), B: phrase(progs.B), C: r() < 0.5 ? null : phrase(progs.C), I: null };
+  // the second time round, a phrase changes a note or two
+  const vary = (bars) => bars.map((bar, b) => bar.map((n) => (n && b < 3 && r() < 0.18 ? { ...n, d: Math.max(-2, Math.min(10, n.d + pick(r, [-2, -1, 1, 2]))) } : n)));
+  const form = first ? ['A', 'A', 'B', 'A'] : pick(r, FORMS), seen = {};
+  const sections = form.map((s) => { const m = mel[s] && seen[s] ? vary(mel[s]) : mel[s]; seen[s] = 1; return { prog: progs[s], mel: m, s }; });
+  const song = {
+    scale, key, minor, eighth: 30 / bpm, sections, lead: first ? 'bell' : pick(r, LEADS), oct: 0,
+    bass: pick(r, ['root', 'walk', 'pulse']), comp: pick(r, ['arp', 'pad', 'off', 'none']), drums: r() < 0.55 ? pick(r, ['shaker', 'tick', 'soft']) : null,
+    vol: 0.85 + r() * 0.3,
+  };
+  if (['bell', 'flute', 'marimba'].includes(song.lead) && r() < 0.3) song.oct = 12;
+  return song;
+}
+
 export class Audio {
-  constructor() { this.ctx = null; this.vol = 0.9; this.act = 1; this.next = 0; this.step = 0; this.mode = 'hub'; }
+  constructor() { this.ctx = null; this.vol = 0.9; this.musicVol = 1; this.act = 1; this.next = 0; this.step = 0; this.mode = 'hub'; this.song = null; this.songs = 0; this.boxTune = TUNE; }
 
   init() {
     if (this.ctx) { this.ctx.resume?.(); return; }
@@ -14,7 +61,7 @@ export class Audio {
     for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3; }
     this.verb.buffer = ir;
     this.wet = c.createGain(); this.wet.gain.value = 0.35; this.verb.connect(this.wet).connect(this.master);
-    this.music = c.createGain(); this.music.gain.value = 0.5; this.music.connect(this.master); this.music.connect(this.verb);
+    this.music = c.createGain(); this.music.gain.value = 0.5 * this.musicVol; this.music.connect(this.master); this.music.connect(this.verb);
     this.sfx = c.createGain(); this.sfx.connect(this.master); this.sfx.connect(this.verb);
     this.noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
     const nd = this.noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
@@ -36,11 +83,12 @@ export class Audio {
   setHum(v) { if (this.hum) this.hum.gain.setTargetAtTime(v * 0.16, this.ctx.currentTime, 0.3); }
   setWind(v) { if (this.wind) this.wind.gain.setTargetAtTime(v * 0.1, this.ctx.currentTime, 0.8); }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
+  setMusicVolume(v) { this.musicVol = v; this.setMode(this.mode); }
   setMode(m) {
     this.mode = m; if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.drone.gain.setTargetAtTime(m === 'floor' ? (this.act >= 3 ? 0.26 : 0.5) : 0, t, 1.2);
-    this.music.gain.setTargetAtTime(m === 'floor' ? (this.act >= 3 ? 0.45 : 0.12) : 0.5, t, 1.2);
+    this.music.gain.setTargetAtTime((m === 'floor' ? (this.act >= 3 ? 0.45 : 0.12) : 0.5) * this.musicVol, t, 1.2);
   }
   at() { return this.ctx ? this.ctx.currentTime : 0; }
   tone(f, t, dur, vol, type = 'triangle', dest = this.sfx, slide = 0) {
@@ -56,25 +104,69 @@ export class Audio {
     s.connect(f).connect(g).connect(this.sfx); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
 
-  // the clinic's jingle. It goes wrong later.
+  // the clinic's music: song after song, each one new, with a rest between. It goes wrong later.
   tick(night = false) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.next < now - 1) this.next = now;
     if (this.act >= 3) { this.grim(now, night); return; }
     if (this.pad) this.pad.gain.setTargetAtTime(0, now, 1.5);
-    const tune = TUNE, tempo = this.act === 1 ? 0.33 : 0.5;
     while (this.next < now + 0.3) {
-      const i = this.step % tune.length;
-      const sour = this.act === 2 ? (Math.random() - 0.5) * 0.7 - 0.3 * (Math.floor(this.step / 16) % 3) : 0;
-      if (tune[i]) {
-        const f = 440 * 2 ** ((tune[i] - 69 + sour) / 12);
-        this.tone(f, this.next, 1.1, 0.05 * (night ? 0.6 : 1), 'sine', this.music);
-        this.tone(f * 2, this.next, 0.5, 0.012, 'sine', this.music);
+      if (!this.song) {
+        this.song = makeSong(Math.random, this.act, night, this.songs === 0); this.songs++; this.pos = 0;
+        this.last = this.song.sections.map((x) => x.s).join('');
       }
-      if (i % 4 === 0) this.tone(440 * 2 ** (([48, 53, 55, 48][Math.floor(i / 8) % 4] - 69 + sour) / 12), this.next, 1.4, 0.035, 'triangle', this.music);
-      this.next += tempo; this.step++;
+      const S = this.song, per = 32, sec = S.sections[Math.floor(this.pos / per)];
+      if (!sec) {
+        // a quiet spell before the next one (longer at night)
+        this.song = null; this.next += (night ? 14 : 7) + Math.random() * (night ? 20 : 14); continue;
+      }
+      this.play(S, sec, this.pos % per, this.next, night);
+      this.next += S.eighth; this.pos++;
     }
+  }
+  play(S, sec, e, t, night) {
+    const bar = Math.floor(e / 8), q = e % 8, v = 0.05 * S.vol * (night ? 0.6 : 1) * (this.act === 2 ? 0.85 : 1);
+    const sour = () => (this.act === 2 && Math.random() < 0.12 ? -0.3 - Math.random() * 0.3 : 0);
+    const deg = (d) => { const o = Math.floor(d / 7), i = ((d % 7) + 7) % 7; return S.key + S.scale[i] + 12 * o; };
+    const hz = (m) => 440 * 2 ** ((m - 69 + sour()) / 12);
+    const root = sec.prog[bar], chord = [root, root + 2, root + 4];
+    // the tune
+    const n = sec.mel?.[bar]?.[q];
+    if (n) this.voice(S.lead, hz(deg(n.d) + 12 + S.oct), t, n.len * S.eighth, v);
+    // the bass
+    const bm = deg(root) - 24;
+    if (S.bass === 'root' && (q === 0 || q === 4)) this.tone(hz(bm + (q === 4 && Math.random() < 0.4 ? 7 : 0)), t, S.eighth * 3.5, v * 0.75, 'triangle', this.music);
+    else if (S.bass === 'walk' && q % 2 === 0) this.tone(hz(deg(root + [0, 2, 4, 2][q / 2]) - 24), t, S.eighth * 1.8, v * 0.65, 'triangle', this.music);
+    else if (S.bass === 'pulse' && (q === 0 || q === 3 || q === 6)) this.tone(hz(bm), t, S.eighth * 1.5, v * 0.7, 'triangle', this.music);
+    // the chords (left out of an intro's first bars and of a quiet C)
+    if (sec.s !== 'I' || bar >= 2) {
+      if (S.comp === 'arp') { const d = chord[[0, 1, 2, 1][q % 4]]; if (q % 2 === 1 || !n) this.tone(hz(deg(d)), t, S.eighth * 1.6, v * 0.28, 'sine', this.music); }
+      else if (S.comp === 'pad' && q === 0) for (const d of chord) this.tone(hz(deg(d)), t, S.eighth * 7.5, v * 0.18, 'sine', this.music);
+      else if (S.comp === 'off' && (q === 2 || q === 6)) for (const d of chord) this.tone(hz(deg(d)), t, S.eighth * 0.9, v * 0.16, 'triangle', this.music);
+    }
+    // something to tap along to
+    if (S.drums && sec.s !== 'I' && !(sec.s === 'C' && bar < 2)) {
+      if (S.drums === 'shaker') this.hush(t, 0.05, (q % 2 ? 0.012 : 0.02) * S.vol * (night ? 0.5 : 1), 6000);
+      else if (S.drums === 'tick' && q % 2 === 0) this.hush(t, 0.03, (q % 4 ? 0.012 : 0.02) * (night ? 0.5 : 1), 3200);
+      else if (S.drums === 'soft' && (q === 0 || q === 4)) this.tone(q === 0 ? 70 : 90, t, 0.18, v * 1.1, 'sine', this.music, 0.5);
+    }
+  }
+  // the instruments the tune can be played on
+  voice(kind, f, t, len, v) {
+    const m = this.music;
+    if (kind === 'bell') { this.tone(f, t, 1.1, v, 'sine', m); this.tone(f * 2, t, 0.5, v * 0.25, 'sine', m); }
+    else if (kind === 'flute') { this.tone(f, t, Math.max(0.25, len * 1.05), v * 0.9, 'triangle', m); }
+    else if (kind === 'marimba') { this.tone(f, t, 0.45, v * 1.1, 'sine', m); this.tone(f * 4, t, 0.08, v * 0.3, 'sine', m); }
+    else if (kind === 'glock') { this.tone(f * 2, t, 0.9, v * 0.55, 'sine', m); this.tone(f * 5.4, t, 0.2, v * 0.1, 'sine', m); }
+    else { this.tone(f * 2, t, Math.max(0.2, len * 0.9), v * 0.4, 'sine', m, 1.004); }
+  }
+  // a soft tick of noise, for the drums
+  hush(t, dur, vol, freq) {
+    const c = this.ctx, s = c.createBufferSource(); s.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = freq;
+    const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f).connect(g).connect(this.music); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
   }
   // the last act: a low, sour hum that breathes; the jingle on a music box that's running down; and now and then
   // something else (a heartbeat, strings scraping high up, whispering, a groan of metal, something rushing closer)
@@ -96,7 +188,8 @@ export class Audio {
     }
     this.pad.gain.setTargetAtTime(0.75 * v, now, 2.5);
     // the music box: slow, dragging, sinking out of tune, notes missing; it slows to a stop, rests, starts again
-    const tune = TUNE;
+    // (each time it starts again, it's a different tune it half remembers)
+    const tune = this.boxTune;
     while (this.next < now + 0.4) {
       const i = this.step % tune.length;
       if (i === 0 && this.boxRest > 0) { this.next += this.boxRest; this.boxRest = 0; continue; }
@@ -108,7 +201,11 @@ export class Audio {
       if (i % 8 === 0) this.tone(440 * 2 ** (([38, 37, 38, 44][Math.floor(i / 8) % 4] - 69) / 12), this.next, 3.5, 0.07 * v, 'triangle', this.music, 0.97);
       const drag = 1 + (i / tune.length) * 1.1 + Math.sin(this.step * 0.37) * 0.12;
       this.next += 0.5 * drag; this.step++;
-      if (this.step % tune.length === 0) this.boxRest = 3 + Math.random() * 4;
+      if (this.step % tune.length === 0) {
+        this.boxRest = 3 + Math.random() * 4;
+        if (Math.random() < 0.7) { const S = makeSong(Math.random, 1, false, false), out = []; for (const sec of S.sections.slice(0, 2)) for (const bar of sec.mel || []) for (const n of bar) out.push(n ? 62 + S.scale[((n.d % 7) + 7) % 7] + 12 * Math.floor(n.d / 7) + 12 : 0); this.boxTune = out.length >= 16 ? out.slice(0, 32) : TUNE; } else this.boxTune = TUNE;
+        this.step = 0;
+      }
     }
     // something else, every so often
     if (now > this.evT) {
