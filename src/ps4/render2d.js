@@ -43,7 +43,53 @@ const SUBF = 6; // floors are painted lowest first, so they can be bigger
 // where to cut an edge of length len into pieces no longer than step (as fractions 0..1)
 const steps = (len, step) => { const n = Math.min(16, Math.max(1, Math.ceil(len / step))), out = []; for (let i = 0; i <= n; i++) out.push(i / n); return out; };
 const tidy = (list) => { const l = list.filter((v) => v >= 0 && v <= 1).sort((p, q) => p - q), out = []; for (const v of l) if (!out.length || v - out[out.length - 1] > 0.004) out.push(v); if (out[out.length - 1] < 1) out.push(1); if (out[0] > 0) out.unshift(0); out[out.length - 1] = 1; return out; };
-function compile(geo, mw, cellOf, isSkinned, cuts) {
+// faces lying flat on a room's wall (the wall itself, and anything hung on it, by how far it stands out): rooms are boxes,
+// so these are always behind whatever else is in the room, and are painted first, nearest the wall first
+// Faces inside a wall that face the room (the backs of the outside brick, of window panes...) can never be seen, and
+// would be painted over the wall: they're marked -2 and left out (except where the wall has a doorway in it: holes).
+const WALL_OFF = 0.09;
+function wallOffsets(P, fo, fv, nf, mw, bounds, holes) {
+  const e = mw.elements, out = new Float32Array(nf).fill(-1), wx = [], wy = [], wz = [];
+  for (let k = 0; k < nf; k++) {
+    const s0 = fo[k], n = fo[k + 1] - s0;
+    let nx = 0, ny = 0, nz = 0;
+    for (let j = 0; j < n; j++) {
+      const i = fv[s0 + j] * 3, x = P[i], y = P[i + 1], z = P[i + 2];
+      wx[j] = e[0] * x + e[4] * y + e[8] * z + e[12]; wy[j] = e[1] * x + e[5] * y + e[9] * z + e[13]; wz[j] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    for (let j = 0; j < n; j++) { const j2 = (j + 1) % n; nx += (wy[j] - wy[j2]) * (wz[j] + wz[j2]); ny += (wz[j] - wz[j2]) * (wx[j] + wx[j2]); nz += (wx[j] - wx[j2]) * (wy[j] + wy[j2]); }
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (nl < 1e-9) continue;
+    nx /= nl; nz /= nl;
+    for (const b of bounds) {
+      // b: [x0, x1, z0, z1]; the four walls, each facing into the room
+      const planes = [[nx, b[0], 0, 1], [-nx, -b[1], 0, -1], [nz, b[2], 2, 1], [-nz, -b[3], 2, -1]];
+      for (const [dot, v, axis, sg] of planes) {
+        if (dot < 0.9) continue;
+        let ok = true, inside = true, sum = 0, olo = 1e9, ohi = -1e9, ylo = 1e9, yhi = -1e9, along = 0;
+        for (let j = 0; j < n; j++) {
+          const off = (axis === 0 ? wx[j] : wz[j]) * sg - v, ox = axis === 0 ? wz[j] : wx[j], lo = axis === 0 ? b[2] : b[0], hi = axis === 0 ? b[3] : b[1];
+          const lat = ox >= lo - 0.12 && ox <= hi + 0.12 && wy[j] >= -0.1 && wy[j] <= 3.2;
+          if (off < -0.005 || off > WALL_OFF || !lat) ok = false; else sum += off;
+          if (off > -0.005 || off < -0.45) inside = false;
+          if (ox < olo) olo = ox; if (ox > ohi) ohi = ox; if (wy[j] < ylo) ylo = wy[j]; if (wy[j] > yhi) yhi = wy[j]; along += axis === 0 ? wx[j] : wz[j];
+        }
+        if (ok) { out[k] = Math.max(0, sum / n); break; }
+        // (a face buried in the wall needs only to overlap the room: the brick skin runs past its corners and above its ceiling)
+        const lo = axis === 0 ? b[2] : b[0], hi = axis === 0 ? b[3] : b[1];
+        if (inside && ohi > lo && olo < hi && yhi > 0 && ylo < 3.2) {
+          along /= n;
+          let hole = false;
+          for (const h of holes || []) if (axis === 2 && Math.abs(along - h[2]) < 0.45 && ohi > h[0] && olo < h[1]) hole = true;
+          if (!hole) { out[k] = -2; break; }
+        }
+      }
+      if (out[k] !== -1) break;
+    }
+  }
+  return out;
+}
+
+function compile(geo, mw, cellOf, isSkinned, cuts, bounds, holes) {
   const pa = geo.attributes.position; if (!pa) return null;
   const src = pa.array, col = geo.attributes.color, uvA = geo.attributes.uv, si = geo.attributes.skinIndex;
   let faces = geo.faces;
@@ -148,7 +194,8 @@ function compile(geo, mw, cellOf, isSkinned, cuts) {
       const c = sphere(Int32Array.from(g.f), Int32Array.from(vl)); c.mask = g.mask; chunks.push(c); gi++;
     });
   }
-  return { P, nv, nf, fo, fv, fc, fs, uv: uv ? new Float32Array(uv) : null, vb: vb ? Uint16Array.from(vb) : null, chunks, whole, version: geo.version, static: chunks.length > 1 };
+  const fw = bounds && bounds.length && mw && !isSkinned ? wallOffsets(P, fo, fv, nf, mw, bounds, holes) : null;
+  return { P, nv, nf, fo, fv, fc, fs, fw, uv: uv ? new Float32Array(uv) : null, vb: vb ? Uint16Array.from(vb) : null, chunks, whole, version: geo.version, static: chunks.length > 1 };
 }
 
 // ------------------------------------------------ the renderer
@@ -160,7 +207,7 @@ export class CanvasRenderer {
     this.info = { render: { triangles: 0, calls: 0 }, memory: {} };
     this.cssW = 300; this.cssH = 150; this.W = 300; this.H = 150;
     this.cfg = { minH: 200, maxH: 540, h: 360, maxFar: 64, farCap: 64, adapt: true, seams: 0.55, minArea: 0.6, minFace: 1.1, texArea: 90, budget: 40,
-      patterns: true, patFar: 22, patArea: 30, patLevels: 5, patMax: 200, smooth: true, smoothArea: 160, keepH: 400 };
+      patterns: true, patFar: 22, patArea: 30, patLevels: 5, patMax: 300, smooth: true, smoothArea: 160, keepH: 400 };
     this.h = this.cfg.h; this.target = null;
     this.cellOf = null; this.portals = null;
     this.stats = { prims: 0, ms: 0, fps: 0, h: 0 };
@@ -228,7 +275,7 @@ export class CanvasRenderer {
   }
   geo(mesh) {
     const g = mesh.geometry; let c = this.cache.get(g);
-    if (!c || c.version !== g.version) { c = compile(g, mesh.matrixWorld, this.cellOf, !!mesh.isSkinnedMesh, this.cuts); this.cache.set(g, c); }
+    if (!c || c.version !== g.version) { c = compile(g, mesh.matrixWorld, this.cellOf, !!mesh.isSkinnedMesh, this.cuts, this.bounds, this.holes); this.cache.set(g, c); }
     return c;
   }
 
@@ -267,7 +314,7 @@ export class CanvasRenderer {
     this._fogN = fogN; this._fogF = fogF;
     // (lod: how much surface detail the frame rate allows: 0 all, 1 half, 2 no textures, 3 no smooth lamplight either)
     const cfg = this.cfg, lod = this.lod, patOn = cfg.patterns && this.canHL && lod < 2, smoothOn = cfg.smooth && lod < 3;
-    this._patMax = cfg.patMax * (lod === 1 ? 0.5 : 1);
+    this._patMax = cfg.patMax * (lod === 1 ? 0.65 : 1);
     const exp = (this.toneMappingExposure || 1) / 0.6;
     // the background: a sky gradient, a flat colour, or nothing (drawn over what's there)
     let fogS = [200, 200, 200];
@@ -368,7 +415,7 @@ export class CanvasRenderer {
       const lit = mat.lit !== false, cr = mat.color ? mat.color.r : 1, cgc = mat.color ? mat.color.g : 1, cb = mat.color ? mat.color.b : 1;
       const em = mat.emissive, er = em ? em.r : 0, eg = em ? em.g : 0, eb = em ? em.b : 0;
       const dbl = mat.side === 2, add = mat.blending === 2, alpha = mat.transparent || add ? (mat.opacity === undefined ? 1 : mat.opacity) : 1;
-      const map = mat.map, radial = map && map.radial, detail = map && !map.plain && !radial && map.image && map.image.getContext && map.repeat.x === 1 && map.repeat.y === 1 && cg.uv;
+      const map = mat.map, radial = map && map.radial, detail = map && !map.plain && !map.tile && !radial && map.image && map.image.getContext && map.repeat.x === 1 && map.repeat.y === 1 && cg.uv;
       let tr = 1, tg = 1, tb = 1;
       if (map && !radial) { const a = this.avgOf(map.src || map); tr = a[0]; tg = a[1]; tb = a[2]; }
       const bias = mat.polygonOffset ? 0.05 : 0;
@@ -423,7 +470,7 @@ export class CanvasRenderer {
           }
         }
         // the faces
-        const fl = ch.f, fo = cg.fo, fv = cg.fv, fc = cg.fc, fs = cg.fs;
+        const fl = ch.f, fo = cg.fo, fv = cg.fv, fc = cg.fc, fs = cg.fs, fw = main ? cg.fw : null;
         if (np + fl.length + 8 > this.pcap) this.growPrims(np + fl.length + 64);
         this.growXY(xy + fl.length * 24 + 64);
         const XY = this.PXY, oD = this.oD, oL = this.oL, oA = this.oA, oO = this.oO, oN = this.oN, oS = this.oS, oX = this.oX, oF = this.oF;
@@ -431,7 +478,7 @@ export class CanvasRenderer {
           const fi = fl[q], s0 = fo[fi], n = fo[fi + 1] - s0;
           let behind = 0, hidden = false;
           for (let j = 0; j < n; j++) { const z = VZ[fv[s0 + j]]; if (z > 1e8) { hidden = true; break; } if (z > -near) behind++; }
-          if (hidden || behind === n) continue;
+          if (hidden || behind === n || (fw && fw[fi] === -2)) continue;
           let clipped = null;
           if (behind) clipped = this.clipNear(fv, s0, n, near, f, cx, cy);
           // the polygon on screen: which way it faces, how big it is, whether it's on screen at all
@@ -461,8 +508,9 @@ export class CanvasRenderer {
           const wyM = CW[1] * mx + CW[5] * my + CW[9] * mz + CW[13];
           const upn = nx * upx + ny * upy + nz * upz;
           if (wyM > roofY && upn < -0.3) continue;
-          let layer = 2, key = depth;
-          if (main && upn > 0.95 && wyM < 0.3) { layer = 1; key = wyM; } else if (main && upn < -0.95 && wyM > 2.9 && wyM < 3.06) { layer = 0; key = wyM; }
+          // layers: 0 ceilings, 1 floors, 2 the room's walls (and what hangs flat on them), 3 everything else
+          let layer = 3, key = depth;
+          if (main && upn > 0.95 && wyM < 0.3) { layer = 1; key = wyM; } else if (main && upn < -0.95 && wyM > 2.9 && wyM < 3.06) { layer = 0; key = wyM; } else if (fw && fw[fi] >= 0) { layer = 2; key = fw[fi]; }
           // colour: material x vertex colour x texture, lit
           let r0 = cr * fc[fi * 3] * tr, g0 = cgc * fc[fi * 3 + 1] * tg, b0 = cb * fc[fi * 3 + 2] * tb, lum = 1, grad = null;
           const fogK = usesFog && depth > fogN ? clamp01((depth - fogN) / (fogF - fogN)) : 0;
@@ -508,7 +556,7 @@ export class CanvasRenderer {
           let R8 = TM[0], G8 = TM[1], B8 = TM[2];
           if (fogK > 0) { R8 += (fogS[0] - R8) * fogK; G8 += (fogS[1] - G8) * fogK; B8 += (fogS[2] - B8) * fogK; }
           let fg = grp;
-          if (doors.length && grp === 0 && layer === 2) {
+          if (doors.length && grp === 0 && layer === 3) {
             const wx = CW[0] * mx + CW[4] * my + CW[8] * mz + CW[12], wz = CW[2] * mx + CW[6] * my + CW[10] * mz + CW[14];
             for (let k = 0; k < doors.length; k++) {
               const dd = doors[k];
@@ -517,7 +565,7 @@ export class CanvasRenderer {
           }
           // write it out
           const o = np++;
-          oD[o] = layer === 2 ? depth : key; oL[o] = layer + fg * 3; oA[o] = alpha; oO[o] = xy;
+          oD[o] = layer === 3 ? depth : key; oL[o] = layer + fg * 4; oA[o] = alpha; oO[o] = xy;
           let flags = add ? 1 : 0, ex = null;
           if (radial && !clipped && n >= 3) { flags |= 16; ex = this.radialOf(cg, fv, s0, n, mat, add); }
           else if (detail && !clipped && -area > texA * 2 && n <= 8) { flags |= 2; ex = { img: map.image, uv: cg.uv, fv, s0, n, shade: 1 - Math.min(1, lum), fog: fogK, fogS }; }
@@ -573,7 +621,7 @@ export class CanvasRenderer {
         let grp = 0;
         if (rects && cellOf) { const c = cellOf(wx, wy, wz); if (c !== camCell) { if (!visRect(wx, wy, wz, 0.05, c)) continue; if (rects[c] && !rects[c].full) grp = c + 1; } }
         const o = np++;
-        this.oD[o] = d; this.oL[o] = 2 + grp * 3; this.oA[o] = Math.min(1, a); this.oO[o] = xy; this.oN[o] = 1;
+        this.oD[o] = d; this.oL[o] = 3 + grp * 4; this.oA[o] = Math.min(1, a); this.oO[o] = xy; this.oN[o] = 1;
         XY[xy++] = sx; XY[xy++] = sy;
         let s = baseS;
         if (colA) { const c = colA.array; tone(c[i * 3], c[i * 3 + 1], c[i * 3 + 2], exp); s = css(TM[0] | 0, TM[1] | 0, TM[2] | 0); }
@@ -591,16 +639,19 @@ export class CanvasRenderer {
     groups.push(0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     for (let gi = 0; gi < groups.length; gi++) {
-      const g = groups[gi], base = g * 3;
+      const g = groups[gi], base = g * 4;
       let no = 0;
-      // ceilings, highest first; floors, lowest first; then everything else, furthest first
+      // ceilings, highest first; floors, lowest first; walls, nearest the wall first; then everything else, furthest first
       for (let i = 0; i < np; i++) if (L[i] === base) order[no++] = i;
       bucketSort(order, 0, no, D, this, false);
       const ng0 = no;
       for (let i = 0; i < np; i++) if (L[i] === base + 1) order[no++] = i;
       bucketSort(order, ng0, no, D, this, true);
-      const ngEnd = no;
+      const nw0 = no;
       for (let i = 0; i < np; i++) if (L[i] === base + 2) order[no++] = i;
+      bucketSort(order, nw0, no, D, this, true);
+      const ngEnd = no;
+      for (let i = 0; i < np; i++) if (L[i] === base + 3) order[no++] = i;
       bucketSort(order, ngEnd, no, D, this, false);
       if (!no || this.dbgSkip === g) continue;
       if (g && g < 5) { const rc = rects[g - 1]; ctx.save(); ctx.beginPath(); ctx.rect(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0); ctx.clip(); this._clip = [rc.x0, rc.y0, rc.x1, rc.y1]; } else this._clip = [0, 0, W, H];
@@ -613,7 +664,7 @@ export class CanvasRenderer {
     // keep the frame rate up by drawing fewer pixels (or less far)
     const t1 = now();
     if (main) {
-      this.stats.ms = t1 - t0;
+      this.stats.ms = t1 - t0; this.stats.leaves = this._leaves;
       if (this.frameT) { const dt = Math.min(200, t1 - this.frameT); this.ema += (dt - this.ema) * 0.1; this.stats.fps = 1000 / this.ema; }
       this.frameT = t1;
       if (cfg.adapt && t1 - this.adaptT > 1000) {
@@ -712,8 +763,8 @@ export class CanvasRenderer {
   }
   drawPat(ctx, p) {
     // (floors may use only part of the frame's budget, so walls get theirs too)
-    const all = this._leaves; if (p.floor && this._leavesF > this._patMax * 0.55) return;
-    ctx.globalCompositeOperation = 'hard-light'; ctx.fillStyle = p.t.pat; this._bend = p.t.noisy ? 2.6 : 1.45;
+    const all = this._leaves; if (p.floor && this._leavesF > this._patMax * 0.4) return;
+    ctx.globalCompositeOperation = 'hard-light'; ctx.fillStyle = p.t.pat; this._bend = (p.t.noisy ? 2.6 : 1.45) * (p.floor ? 1 : this.cfg.patBend || 1);
     const v = p.v;
     for (let j = 1; j + 1 < v.length; j++) this.patTri(ctx, v[0], v[j], v[j + 1], 0, p.fog);
     if (p.floor) this._leavesF += this._leaves - all;

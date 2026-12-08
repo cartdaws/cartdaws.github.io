@@ -29,20 +29,25 @@ function setup() {
   // ------------------------------------------------ the renderer
   // rooms: outside (0), reception (1), the back room (2); the two doorways join them
   // (and 3: under the clinic's floor, which is never seen)
-  R.cellOf = (x, y, z) => (y < 0.015 && x > -8.21 && x < 8.21 && z > -16.21 && z < 0.21 ? 3 : x > -8.05 && x < 8.05 && z > -16.05 && z < 0.03 && y <= 3.15 ? (z > -6 ? 1 : 2) : 0);
+  // (the rooms reach out to the face of the outside brick, so the insides of the walls are never painted over it)
+  R.cellOf = (x, y, z) => (y < 0.015 && x > -8.21 && x < 8.21 && z > -16.21 && z < 0.21 ? 3 : x > -8.2 && x < 8.2 && z > -16.2 && z < 0.2 && y <= 3.15 ? (z > -6 ? 1 : 2) : 0);
   R.cuts = { x: [-8.2, 8.2], z: [0.2, -16.2] }; // the ground is cut along the clinic's walls, so the part under it can be left out
   R.ceilingY = 3.02;
+  // each room's inside walls [x0, x1, z0, z1]: painted before the room's contents
+  R.bounds = [[-7.85, 7.85, -5.85, -0.15], [-7.85, 7.85, -15.85, -6.15]];
+  R.holes = [[-1.0, 1.0, 0], [-1.2, 1.2, -6]]; // the doorways in those walls [x0, x1, z]
   R.portals = [
     // (a little bigger than the openings, so their frames are never trimmed)
-    { a: 0, b: 1, c: [[-1.2, 0, 0], [1.2, 0, 0], [1.2, 2.6, 0], [-1.2, 2.6, 0]] },
+    { a: 0, b: 1, c: [[-1.2, 0, 0.2], [1.2, 0, 0.2], [1.2, 2.6, 0.2], [-1.2, 2.6, 0.2]] },
     { a: 1, b: 2, c: [[-1.35, 0, -6], [1.35, 0, -6], [1.35, 2.55, -6], [-1.35, 2.55, -6]] },
   ];
   const picture = () => {
-    let q = 'high'; try { q = JSON.parse(localStorage.getItem('brightside-prefs') || '{}').quality || (IS_CONSOLE ? 'low' : 'high'); } catch (e) { /* default */ }
+    // (High by default, even on a console: if it can't keep up, the renderer drops the surface detail by itself)
+    let q = 'high'; try { q = JSON.parse(localStorage.getItem('brightside-prefs') || '{}').quality || 'high'; } catch (e) { /* default */ }
     const fast = q === 'low';
     // a console's processor is slow: less surface detail, a smaller picture that grows if there's time to spare
     if (IS_CONSOLE) Object.assign(R.cfg, { minH: 200, maxH: fast ? 340 : 540, budget: fast ? 40 : 46, farCap: fast ? 46 : 56, minArea: 0.9, texArea: 140, minFace: 1.4,
-      patterns: !fast, patFar: 14, patLevels: 4, patMax: 70, smooth: true, smoothArea: 400, keepH: 300 });
+      patterns: !fast, patFar: 14, patLevels: 4, patMax: 110, patArea: 260, patBend: 1.35, smooth: true, smoothArea: 400, keepH: 300 });
     else Object.assign(R.cfg, { minH: 240, maxH: fast ? 480 : 720, budget: fast ? 30 : 34, farCap: 64, patterns: true, patFar: fast ? 14 : 22, patMax: fast ? 90 : 200, keepH: fast ? 360 : 420 });
     R.h = Math.min(R.h, R.cfg.maxH); R.cfg.maxFar = Math.min(R.cfg.maxFar, R.cfg.farCap); R.applyRes();
   };
