@@ -2,7 +2,7 @@
 // balloons, a fountain, a ceiling fan, flags and washing in the breeze). There's less of it as things go wrong.
 // (Called by World.build; materials are made inside the functions, as world.js and this file need each other.)
 import * as THREE from 'three';
-import { toon, basic, box, rbox, cyl, sph, add, Parts, canvasTex, mergeStatic, M, LITE, sway, uvw, leafT, rnd } from './world.js';
+import { toon, basic, box, rbox, cyl, sph, add, Parts, canvasTex, mergeStatic, M, sway, uvw, leafT, rnd } from './world.js';
 
 const keep = (o) => { o.userData.keep = true; return o; };
 const tri = (a, b, c) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c], 3)); g.computeVertexNormals(); return g; };
@@ -175,7 +175,7 @@ export function buildScenery(w) {
           add(b, new THREE.TorusGeometry(0.3, 0.024, 8, 28), M.rubber, hx, hy, 0);
           add(b, new THREE.TorusGeometry(0.272, 0.009, 4, 28), M.chrome, hx, hy, 0);
           add(b, cyl(0.022, 0.022, 0.09, 8), M.chrome, hx, hy, 0).rotation.x = Math.PI / 2;
-          if (!LITE) for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2, zz = k % 2 ? 0.02 : -0.02; tube([hx, hy], [hx + Math.cos(a) * 0.27, hy + Math.sin(a) * 0.27], 0.0022, M.chrome, zz); }
+          for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2, zz = k % 2 ? 0.02 : -0.02; tube([hx, hy], [hx + Math.cos(a) * 0.27, hy + Math.sin(a) * 0.27], 0.0022, M.chrome, zz); }
         }
         // the cranks, a chainring and pedals
         add(b, cyl(0.03, 0.03, 0.1, 8), M.steelD, BB[0], BB[1], 0).rotation.x = Math.PI / 2;
@@ -234,10 +234,10 @@ export function buildScenery(w) {
     add(fo, cyl(0.07, 0.1, 0.32, 8), stone, 0, 1.36, 0); add(fo, sph(0.09, 8, 6), stone, 0, 1.55, 0);
     sc.water = keep(add(w.townG, cyl(1.06, 1.06, 0.02, 28), toon(0x9fd8f0, { emissive: 0x10303a }), fx, 0.33, fz));
     add(w.townG, cyl(0.46, 0.46, 0.02, 16), sc.water.material, fx, 1.24, fz);
-    const N = LITE ? 40 : 110, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3);
+    const N = 110, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) pos[i * 3 + 1] = -50;
     const dotT = canvasTex(32, 32, (c) => { const g = c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); });
-    if (dotT) { dotT.wrapS = dotT.wrapT = THREE.ClampToEdgeWrapping; dotT.radial = true; }
+    if (dotT) dotT.wrapS = dotT.wrapT = THREE.ClampToEdgeWrapping;
     const drops = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xd8f4ff, size: 0.1, map: dotT, transparent: true, depthWrite: false, opacity: 0.9 }));
     drops.frustumCulled = false; w.townG.add(drops);
     sc.drops = { m: drops, pos, vel, N, x: fx, z: fz, t: 0 };
@@ -275,8 +275,8 @@ export function buildScenery(w) {
     }
     T.add(keep(lp.mesh(sway(toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }), 0.3, 2.7, 'down'))));
   }
-  // grass in tufts (graphics card only: a great many small things)
-  if (!LITE && P.name !== 'dead') {
+  // grass in tufts
+  if (P.name !== 'dead') {
     const gp = new Parts(), base = new THREE.Color(P.ground), cols = [base.clone().multiplyScalar(0.8).getHex(), base.clone().multiplyScalar(0.95).getHex(), base.clone().lerp(new THREE.Color(0xfff0a0), 0.2).getHex()];
     const ok = (x, z) => !(z > 5.4 && z < 14.4) && !(Math.abs(x) < 2.8 && z > 12) && !(x > -9 && x < 9 && z > -17 && z < 1.8) && !(Math.abs(x) < 1.3 && z < 6.5) && w.free(x, z, 0.15);
     const blade = tri([-0.018, 0, 0], [0.018, 0, 0], [0, 1, 0]); blade.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
@@ -288,8 +288,8 @@ export function buildScenery(w) {
     const tufts = keep(gp.mesh(sway(toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }), 0.4, 0))); tufts.userData.noCast = true; T.add(tufts);
   }
   mergeStatic(T);
-  // ------------------------------------------------ far off: hills all round (beyond the console edition's view)
-  if (!LITE) {
+  // ------------------------------------------------ far off: hills all round
+  {
     const hp = new Parts(), g0 = new THREE.Color(P.ground), far = new THREE.Color(P.bot);
     const hill = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
     for (let k = 0; k < 16; k++) { const a = k / 16 * 6.28 + rnd() * 0.3, r = 64 + rnd() * 10, s = 14 + rnd() * 10; hp.add(hill, g0.clone().multiplyScalar(0.82 + rnd() * 0.12).lerp(far, 0.15).getHex(), Math.cos(a) * r, -1.2, 14 + Math.sin(a) * r, 0, rnd() * 3, 0, s, 3 + rnd() * 4, s * (0.7 + rnd() * 0.4)); }
@@ -298,9 +298,9 @@ export function buildScenery(w) {
   }
   // ------------------------------------------------ clouds
   {
-    const n = LITE ? 4 : 8, seg = LITE ? 6 : 9;
-    // (with a graphics card, each cloud is a heap of soft puffs, lit from above, that always face you)
-    const puffT = LITE ? null : canvasTex(128, 128, (c, cw) => {
+    const n = 8;
+    // (each cloud is a heap of soft puffs, lit from above, that always face you)
+    const puffT = canvasTex(128, 128, (c, cw) => {
       let q = 11; const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
       for (let i = 0; i < 16; i++) {
         const x = 30 + r() * 68, y = 38 + r() * 52, rr = 14 + r() * 22, g = c.createRadialGradient(x, y - rr * 0.3, 0, x, y, rr);
@@ -311,32 +311,30 @@ export function buildScenery(w) {
     });
     if (puffT) puffT.wrapS = puffT.wrapT = THREE.ClampToEdgeWrapping;
     for (let k = 0; k < n; k++) {
-      const cp = new Parts(), m = 4 + Math.floor(rnd() * 4), size = 2.2 + rnd() * 1.6;
-      const sm = LITE ? null : new THREE.SpriteMaterial({ map: puffT, color: 0xffffff, transparent: true, depthWrite: false, opacity: 1 }), sg = LITE ? null : new THREE.Group();
+      const m = 4 + Math.floor(rnd() * 4), size = 2.2 + rnd() * 1.6;
+      const sm = new THREE.SpriteMaterial({ map: puffT, color: 0xffffff, transparent: true, depthWrite: false, opacity: 1 }), sg = new THREE.Group();
       for (let j = 0; j < m; j++) {
         const r = size * (0.55 + rnd() * 0.5), px = (j - m / 2) * size * 0.7 + rnd() * 0.5, py = rnd() * size * 0.3, pz = (rnd() - 0.5) * size * 0.8;
-        if (LITE) cp.add(sph(1, seg, seg - 3), j % 3 ? 0xffffff : 0xf2f4f8, px, py, pz, 0, 0, 0, r * 1.2, r * 0.75, r);
-        else for (let u = 0; u < 3; u++) { const sp = new THREE.Sprite(sm); const a = j * 2.4 + u * 2.1; sp.position.set(px + Math.cos(a) * r * 0.5 * (u > 0), py + (u === 1 ? r * 0.35 : u === 2 ? -r * 0.1 : 0), pz + Math.sin(a) * r * 0.4 * (u > 0)); sp.scale.set(r * (u ? 2.2 : 3.0), r * (u ? 1.6 : 2.1), 1); sg.add(sp); }
+        for (let u = 0; u < 3; u++) { const sp = new THREE.Sprite(sm); const a = j * 2.4 + u * 2.1; sp.position.set(px + Math.cos(a) * r * 0.5 * (u > 0), py + (u === 1 ? r * 0.35 : u === 2 ? -r * 0.1 : 0), pz + Math.sin(a) * r * 0.4 * (u > 0)); sp.scale.set(r * (u ? 2.2 : 3.0), r * (u ? 1.6 : 2.1), 1); sg.add(sp); }
       }
-      const mat = LITE ? toon(0xffffff, { vertexColors: true, emissive: 0x8a8a92, opacity: 1, depthWrite: true }) : sm;
-      const cl = keep(LITE ? cp.mesh(mat) : sg); cl.userData.noCast = true;
-      cl.position.set(-70 + rnd() * 140, (LITE ? 20 : 25) + rnd() * 9, 14 + (rnd() - 0.5) * (LITE ? 70 : 110)); w.scene.add(cl);
-      sc.clouds.push({ m: cl, mat, v: 0.5 + rnd() * 0.5 });
+      const cl = keep(sg); cl.userData.noCast = true;
+      cl.position.set(-70 + rnd() * 140, 25 + rnd() * 9, 14 + (rnd() - 0.5) * 110); w.scene.add(cl);
+      sc.clouds.push({ m: cl, mat: sm, v: 0.5 + rnd() * 0.5 });
     }
   }
   // ------------------------------------------------ hot air balloons, drifting round far off (the first town only)
   if (P.name === 'spring' || P.name === 'autumn') {
-    const n = LITE ? 1 : 2;
+    const n = 2;
     for (let k = 0; k < n; k++) {
       const cols = k ? ['#7ac4c0', '#fff6ee', '#ffd860'] : ['#e0607a', '#ffd860', '#fff6ee', '#8ab8f0'];
       const st = canvasTex(256, 64, (c, cw, ch) => { const n2 = 12; for (let i = 0; i < n2; i++) { c.fillStyle = cols[i % cols.length]; c.fillRect(i * cw / n2, 0, cw / n2 + 1, ch); } });
       const b = keep(new THREE.Group()); w.scene.add(b);
-      const env = add(b, sph(3.0, LITE ? 10 : 18, LITE ? 8 : 14), toon(0xffffff, { map: st, emissive: 0x202020 }), 0, 4.0, 0); env.scale.y = 1.15;
-      add(b, cyl(0.9, 0.35, 1.4, LITE ? 8 : 14), toon(cols[0] === '#e0607a' ? 0xe0607a : 0x7ac4c0), 0, 0.9, 0);
+      const env = add(b, sph(3.0, 18, 14), toon(0xffffff, { map: st, emissive: 0x202020 }), 0, 4.0, 0); env.scale.y = 1.15;
+      add(b, cyl(0.9, 0.35, 1.4, 14), toon(cols[0] === '#e0607a' ? 0xe0607a : 0x7ac4c0), 0, 0.9, 0);
       for (let j = 0; j < 4; j++) { const a = j * Math.PI / 2 + 0.78; add(b, cyl(0.02, 0.02, 1.1, 3), M.dark, Math.cos(a) * 0.35, -0.2, Math.sin(a) * 0.35); }
       add(b, rbox(0.75, 0.6, 0.75, 0.06), toon(0x9a6a44), 0, -0.95, 0);
       b.traverse((o) => { o.userData.noCast = true; });
-      sc.balloons.push({ g: b, a: k * 2.6 + 0.8, r: LITE ? 44 : 60 + k * 9, y: LITE ? 17 : 22 + k * 5, v: 0.012 + k * 0.004, ph: k * 3 });
+      sc.balloons.push({ g: b, a: k * 2.6 + 0.8, r: 60 + k * 9, y: 22 + k * 5, v: 0.012 + k * 0.004, ph: k * 3 });
     }
   }
   // ------------------------------------------------ traffic: three little cars and a bus
@@ -389,7 +387,7 @@ export function updateScenery(w, dt) {
   for (const c of sc.clouds) {
     c.m.position.x += c.v * dt * (w.act >= 3 ? 0.4 : 1);
     if (c.m.position.x > 75) c.m.position.x = -75;
-    if (!LITE) { const e = Math.abs(c.m.position.x); c.mat.opacity = e > 55 ? Math.max(0, 1 - (e - 55) / 20) : 1; }
+    const e = Math.abs(c.m.position.x); c.mat.opacity = e > 55 ? Math.max(0, 1 - (e - 55) / 20) : 1;
   }
   // balloons, round and round, bobbing
   for (const b of sc.balloons) { b.a += b.v * dt; b.g.position.set(Math.cos(b.a) * b.r, b.y + Math.sin(t * 0.3 + b.ph) * 1.2, 14 + Math.sin(b.a) * b.r); b.g.rotation.y = t * 0.05 + b.ph; b.g.visible = w.act === 1 && !w.night; }
@@ -432,7 +430,7 @@ export function updateScenery(w, dt) {
     c.v += Math.max(-7 * dt, Math.min(3 * dt, target - c.v));
     c.x += c.v * c.dir * dt; c.g.position.x = c.x;
     for (const wh of c.wheels) wh.rotation.z -= c.v * dt / c.R;
-    if (!LITE) { const e = Math.abs(c.x), o = e > 50 ? Math.max(0, 1 - (e - 50) / 12) : 1, tr = o < 1; if (tr !== c.mat.transparent) { c.mat.transparent = c.lights.transparent = tr; c.mat.needsUpdate = c.lights.needsUpdate = true; } c.mat.opacity = o; c.lights.opacity = o; }
+    const e = Math.abs(c.x), o = e > 50 ? Math.max(0, 1 - (e - 50) / 12) : 1, tr = o < 1; if (tr !== c.mat.transparent) { c.mat.transparent = c.lights.transparent = tr; c.mat.needsUpdate = c.lights.needsUpdate = true; } c.mat.opacity = o; c.lights.opacity = o;
     if (c.x * c.dir > 62) { c.on = false; c.g.visible = false; c.wait = 2 + Math.random() * 9; active--; }
   }
 }

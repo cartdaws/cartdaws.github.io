@@ -6,15 +6,11 @@ import { buildScenery, updateScenery, sceneryNight } from './scenery.js';
 import { makePost } from './post.js';
 
 // ------------------------------------------------ materials and shapes
-// The console edition draws without WebGL: some extras (relief, shadows, swaying, tufts of grass) are left out there
-export const LITE = typeof window !== 'undefined' && !!window.__ps4;
-const grad = (() => { const d = new Uint8Array([90, 160, 220, 255]); const t = new THREE.DataTexture(d, 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 // (a texture with a relief map brings it along)
-// With a graphics card, surfaces are lit the way real ones are (rough or shiny, metal or not, with light from the sky
-// all round them); the console edition keeps its simple banded shading. rough and metal say what a surface is like.
+// Surfaces are lit the way real ones are (rough or shiny, metal or not, with light from the sky all round them):
+// rough and metal say what a surface is like.
 export const toon = (c, o = {}) => {
   const { rough = 0.82, metal = 0, ...rest } = o;
-  if (LITE) return new THREE.MeshToonMaterial({ color: c, gradientMap: grad, ...rest });
   return new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal, ...(o.map && o.map.normal && !o.normalMap ? { normalMap: o.map.normal, normalScale: new THREE.Vector2(0.9, 0.9) } : {}), ...rest });
 };
 export const basic = (c, o = {}) => new THREE.MeshBasicMaterial({ color: c, ...o });
@@ -27,7 +23,6 @@ export const cap = (r, l, a = 4, b = 8) => new THREE.CapsuleGeometry(r, l, a, b)
 // a lumpy, leafy clump (a tree's crown): a ball pushed in and out by noise, its shading kept soft and round
 let blobN = 0; // (its own count, so the town's layout, which comes from rnd, stays the same)
 export function blob(r, seg = 9, lump = 0.32) {
-  if (LITE) return sph(r, seg, seg - 2);
   const g = mergeVertices(new THREE.IcosahedronGeometry(r, 3).deleteAttribute('normal').deleteAttribute('uv'));
   const p = g.attributes.position, o = (blobN++ * 7.31) % 50, v = new THREE.Vector3(), n = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
@@ -65,7 +60,7 @@ function tex2(w, h, draw, rx = 1, ry = 1, strength = 2.2) {
   draw(c.getContext('2d'), hc.getContext('2d'), w, h);
   const map = new THREE.CanvasTexture(c); map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(rx, ry); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
   map.redraw = (fn) => { fn(c.getContext('2d'), w, h); map.needsUpdate = true; };
-  const normal = LITE ? null : normalTex(hc, strength, rx, ry);
+  const normal = normalTex(hc, strength, rx, ry);
   if (normal) { normal.repeat = map.repeat; normal.offset = map.offset; } // (one repeat for both, set on either)
   return { map, normal };
 }
@@ -84,10 +79,9 @@ function normalTex(src, strength, rx, ry) {
 // texture coordinates from where each corner is, so a pattern keeps its size on any wall (su, sv: metres per repeat)
 export function uvw(geo, ox, oy, oz, su = 1, sv = su) {
   const p = geo.attributes.position, uv = geo.attributes.uv; if (!p || !uv) return geo;
-  if (!geo.attributes.normal && geo.computeVertexNormals) geo.computeVertexNormals();
-  const n = geo.attributes.normal, a = p.array;
-  // (the console edition's shapes have no normals: each face's corners say which way it faces)
-  const faceN = (i) => { if (n) return [n.array[i * 3], n.array[i * 3 + 1], n.array[i * 3 + 2]]; const f = (geo.faces || []).find((q) => q.includes(i)); if (!f) return [0, 0, 1]; const P = (k, j) => a[f[k] * 3 + j]; const ux = P(1, 0) - P(0, 0), uy = P(1, 1) - P(0, 1), uz = P(1, 2) - P(0, 2), vx = P(2, 0) - P(0, 0), vy = P(2, 1) - P(0, 1), vz = P(2, 2) - P(0, 2); return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const n = geo.attributes.normal.array, a = p.array;
+  const faceN = (i) => [n[i * 3], n[i * 3 + 1], n[i * 3 + 2]];
   for (let i = 0; i < p.count; i++) {
     const x = a[i * 3] + ox, y = a[i * 3 + 1] + oy, z = a[i * 3 + 2] + oz, [nx, ny, nz] = faceN(i), ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
     let u, v;
@@ -186,21 +180,18 @@ const wallpaperT = canvasTex(256, 256, (c, w, h) => {
   for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const x = i * 64 + (j % 2) * 32 + 16, y = j * 64 + 32; flower(x, y, 5, j % 2 ? 'rgba(224,96,122,0.38)' : 'rgba(122,196,192,0.4)'); c.fillStyle = 'rgba(95,158,98,0.3)'; c.beginPath(); c.ellipse(x + 9, y + 8, 5, 2.2, 0.6, 0, 7); c.fill(); }
 });
 const stripeT = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); for (let x = 0; x < w; x += 32) { c.fillStyle = 'rgba(122,196,192,0.2)'; c.fillRect(x, 0, 14, h); c.fillStyle = 'rgba(255,255,255,0.5)'; c.fillRect(x + 15, 0, 2, h); } });
-for (const t of [wallpaperT, stripeT]) if (t) t.tile = true;
-for (const t of [brick, shingle, paving]) if (t) t.tile = true;
 // leaves: clumps of light and dark green (hedges, bushes)
 const leafT = canvasTex(128, 128, (c, w, h) => {
   c.fillStyle = '#d8d8d8'; c.fillRect(0, 0, w, h);
   for (let i = 0; i < 260; i++) { const x = rnd() * w, y = rnd() * h, r = 3 + rnd() * 6, v = rnd() < 0.5 ? 255 : 150 + rnd() * 50; for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) { c.fillStyle = `rgba(${v},${v},${v},0.55)`; c.beginPath(); c.ellipse(x + ox, y + oy, r, r * 0.6, rnd() * 3, 0, 7); c.fill(); } }
 }, 1, 1);
-if (leafT) leafT.tile = true;
 export { leafT };
-// a breeze: leaves, flowers and grass lean and sway (drawn by the graphics card; the console edition keeps them still)
+// a breeze: leaves, flowers and grass lean and sway (worked out on the graphics card)
 export const windU = { value: 0 };
 // mode 'up': the higher above base, the more it moves (trees, grass); 'down': the further below base (washing on a line);
 // 'flag': rippling along x from base (a flag on a pole)
 export function sway(mat, amt = 0.05, base = 1.2, mode = 'up') {
-  if (LITE || !mat) return mat;
+  if (!mat) return mat;
   const b = base.toFixed(3), a = amt.toFixed(3);
   const body = mode === 'flag'
     ? `float k = max(0.0, wp.x - ${b}); transformed.z += sin(uWind * 5.0 - k * 4.0) * ${a} * k; transformed.y += sin(uWind * 3.0 - k * 2.0) * ${a} * 0.3 * k;`
@@ -216,7 +207,7 @@ export function sway(mat, amt = 0.05, base = 1.2, mode = 'up') {
   mat.customProgramCacheKey = () => 'sway' + mode + amt + '/' + base;
   return mat;
 }
-// the ground: a grid of squares, lighter and darker in soft patches (as squares for the console edition, which cuts them)
+// the ground: a grid of squares, lighter and darker in soft patches
 function vnoise(x, z) {
   const h = (i, j) => { const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return n - Math.floor(n); };
   const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
@@ -224,22 +215,21 @@ function vnoise(x, z) {
 }
 function groundMesh(mat) {
   const NX = 28, NZ = 22, SX = 140, SZ = 110, cx = 0, cz = 14, pos = [], col = [], uv = [], nor = [];
-  const amp = LITE ? 0.6 : 1;
   for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) {
     const x = cx - SX / 2 + i * SX / NX, z = cz - SZ / 2 + j * SZ / NZ;
     pos.push(x, 0, z); nor.push(0, 1, 0); uv.push(x / 70 + 0.5, z / 70);
     const n = vnoise(x * 0.11, z * 0.11) * 0.6 + vnoise(x * 0.27 + 7, z * 0.27 + 3) * 0.4, warm = vnoise(x * 0.05 + 3, z * 0.05 + 9) - 0.5;
-    const k = 1 + (n - 0.5) * 0.26 * amp;
-    col.push(k * (1 + 0.08 * warm * amp), k, k * (1 - 0.1 * warm * amp));
+    const k = 1 + (n - 0.5) * 0.26;
+    col.push(k * (1 + 0.08 * warm), k, k * (1 - 0.1 * warm));
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
   geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
-  const id = (i, j) => j * (NX + 1) + i, faces = [], ix = [];
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = id(i, j), b = id(i, j + 1), c = id(i + 1, j + 1), d = id(i + 1, j); faces.push([a, b, c, d]); ix.push(a, b, c, a, c, d); }
-  if (LITE) geo.faces = faces; else geo.setIndex(ix);
+  const id = (i, j) => j * (NX + 1) + i, ix = [];
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = id(i, j), b = id(i, j + 1), c = id(i + 1, j + 1), d = id(i + 1, j); ix.push(a, b, c, a, c, d); }
+  geo.setIndex(ix);
   const m = new THREE.Mesh(geo, mat); m.userData.keep = true; m.userData.noCast = true;
   return m;
 }
@@ -249,7 +239,6 @@ export const shadowTex = canvasTex(64, 64, (c, w) => { const g = c.createRadialG
 if (softDot) softDot.wrapS = softDot.wrapT = THREE.ClampToEdgeWrapping;
 if (shadowTex) shadowTex.wrapS = shadowTex.wrapT = THREE.ClampToEdgeWrapping;
 // hints for renderers that can't draw every texture as a picture: soft round blobs, and plain surface grain
-if (softDot) softDot.radial = true; if (shadowTex) shadowTex.radial = true; if (grain) grain.plain = true;
 export const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 
 export const M = {
@@ -257,7 +246,7 @@ export const M = {
   steelD: toon(0x8a9098, { rough: 0.38, metal: 0.8 }), chrome: toon(0xe4e8ee, { rough: 0.16, metal: 1 }), alu: toon(0xc4c8ce, { rough: 0.6, metal: 0.85 }), dark: toon(0x2e2a30, { rough: 0.55 }), rubber: toon(0x3a3438, { rough: 0.95 }), vinyl: toon(0x7ac4c0, { rough: 0.42 }),
   cork: toon(0xffffff, { map: corkT, rough: 0.95 }), paper: toon(0xf6eedc, { rough: 0.92 }), plant: toon(0x5f9e62, { rough: 0.6 }), plantD: toon(0x467e4c, { rough: 0.6 }), pot: toon(0xc8704a, { rough: 0.85 }), brass: toon(0xe0b050, { rough: 0.3, metal: 1 }),
   soil: toon(0x5a3e2c, { rough: 1 }), pink: toon(0xe0607a, { rough: 0.5 }), pinkL: toon(0xf6c4cc, { rough: 0.6 }), mint: toon(0xbfe6d6, { rough: 0.7 }), leather: toon(0x5a3a2a, { rough: 0.5 }), iron: toon(0x4a4448, { rough: 0.5, metal: 0.7 }),
-  glass: LITE ? new THREE.MeshBasicMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.3, depthWrite: false }) : new THREE.MeshPhysicalMaterial({ color: 0xe4f0f6, transparent: true, opacity: 0.16, roughness: 0.06, metalness: 0, specularIntensity: 0.2, envMapIntensity: 7, depthWrite: false }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0xe4f0f6, transparent: true, opacity: 0.16, roughness: 0.06, metalness: 0, specularIntensity: 0.2, envMapIntensity: 7, depthWrite: false }),
   blood: basic(0x5a0008, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), bloodW: basic(0x7a000e, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
 };
 export const felt = (c) => toon(c, { map: feltT });
@@ -389,10 +378,10 @@ export class World {
     this.canvas = canvas; this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 1.5 : 1.25));
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = LITE ? 1.05 : 0.95;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.95;
     this.renderer.autoClear = false;
     // real shadows from the sun, on the best picture setting
-    this.shadows = quality === 'high' && !LITE && !!this.renderer.shadowMap;
+    this.shadows = quality === 'high' && !!this.renderer.shadowMap;
     if (this.shadows) { this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; }
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.06, 150); this.camera.rotation.order = 'YXZ';
     this.player = { x: 4.2, z: -3.4, y: 0.04, yaw: Math.PI * 0.62, pitch: -0.05, bob: 0 };
@@ -434,7 +423,7 @@ export class World {
       fragmentShader: 'uniform vec3 top; uniform vec3 bot; uniform vec3 sunD; uniform float sunK; varying vec3 vP; void main(){ vec3 d = normalize(vP); float h = clamp(d.y * 1.8 + 0.05, 0.0, 1.0); vec3 c = mix(bot, top, pow(h, 0.8)); c = mix(c, bot * 1.05, (1.0 - smoothstep(-0.02, 0.18, d.y)) * 0.35); float s = max(dot(d, sunD), 0.0); c += vec3(1.0, 0.9, 0.7) * (smoothstep(0.9993, 0.9996, s) * 1.6 + pow(s, 14.0) * 0.22 + pow(s, 3.0) * 0.05) * sunK; gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 12), this.skyMat); this.sky.renderOrder = -1; this.scene.add(this.sky);
-    this.scene.fog = new THREE.Fog(this.pal.bot, LITE ? 30 : 34, LITE ? 80 : 115);
+    this.scene.fog = new THREE.Fog(this.pal.bot, 34, 115);
     this.buildClinic();
     this.buildTown();
     buildScenery(this);
@@ -444,11 +433,11 @@ export class World {
     this.shadowPass();
     this.makeEnv();
     // the after-effects, on the best picture setting
-    if (!LITE && this.quality === 'high') { if (!this.post) { try { this.post = makePost(this.renderer, this.scene, this.camera); } catch (e) { console.error(e); this.post = null; } } else this.post.set(this.scene, this.camera); }
+    if (this.quality === 'high') { if (!this.post) { try { this.post = makePost(this.renderer, this.scene, this.camera); } catch (e) { console.error(e); this.post = null; } } else this.post.set(this.scene, this.camera); }
   }
   // light from the whole sky (and the ground) all round, for surfaces to pick up and reflect: made from the sky as it is now
   makeEnv() {
-    if (LITE || !this.renderer.capabilities) return;
+    if (!this.renderer.capabilities) return;
     if (!this.pmrem) {
       this.pmrem = new THREE.PMREMGenerator(this.renderer); this.envScene = new THREE.Scene();
       this.envMat = new THREE.ShaderMaterial({
@@ -508,8 +497,8 @@ export class World {
       add(S, box(w + 0.08, 0.08, d + 0.08), cornM, cx, H - 0.06, cz);
       this.solid(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2);
     };
-    // (the front windows are real openings with glass in, where there's a graphics card to show what's through them)
-    const realWin = !LITE, winHole = (x) => (realWin ? [x - 0.75, x + 0.75, 1.15, 2.15] : null);
+    // (the front windows are real openings with glass in, to see what's through them)
+    const winHole = (x) => [x - 0.75, x + 0.75, 1.15, 2.15];
     wall(-8, 0, -1, 0, wallM, winHole(-4.6)); wall(1, 0, 8, 0, wallM, winHole(4.6));
     wall(-8.15, -16, 8.15, -16); wall(-8, -15.85, -8, -0.15); wall(8, -15.85, 8, -0.15);
     wall(-7.85, -6, -1.2, -6, wallT); wall(1.2, -6, 7.85, -6, wallT);
@@ -520,8 +509,8 @@ export class World {
     add(S, box(2.16, 0.1, T + 0.06), trimM, 0, 2.43, 0); add(S, box(2.56, 0.1, T + 0.06), trimM, 0, 2.43, -6);
     // brick skin outside, set just off the outer faces, with a gap for the door
     const skin = (w, d, x, z, h = H + 0.3, y = (H + 0.3) / 2) => add(S, uvw(box(w, h, d), x, y, z, 2, 1.6), outM, x, y, z);
-    if (realWin) for (const s of [-1, 1]) holed(7.12, H + 0.3, 0.04, s * 4.64, (H + 0.3) / 2, 0.19, winHole(s * 4.6), outM, 2, 1.6);
-    else { skin(7.12, 0.04, -4.64, 0.19); skin(7.12, 0.04, 4.64, 0.19); } skin(1.96, 0.04, 0, 0.19, H + 0.3 - 2.48, 2.48 + (H + 0.3 - 2.48) / 2);
+    for (const s of [-1, 1]) holed(7.12, H + 0.3, 0.04, s * 4.64, (H + 0.3) / 2, 0.19, winHole(s * 4.6), outM, 2, 1.6);
+    skin(1.96, 0.04, 0, 0.19, H + 0.3 - 2.48, 2.48 + (H + 0.3 - 2.48) / 2);
     skin(16.5, 0.04, 0, -16.19); skin(0.04, 16.5, -8.19, -8); skin(0.04, 16.5, 8.19, -8);
     add(S, box(7.14, 0.3, 0.1), toon(0xe8dcd0), -4.65, 0.15, 0.26); add(S, box(7.14, 0.3, 0.1), toon(0xe8dcd0), 4.65, 0.15, 0.26); // plinth
     // roof, with a lip, and a little box on top
@@ -563,27 +552,21 @@ export class World {
       this.solid(s * 2.45 - 0.6, 1.0, s * 2.45 + 0.6, 1.5);
     }
     this.solid(-8.25, 0.15, -1.0, 0.32); this.solid(1.0, 0.15, 8.25, 0.32);
-    // windows: frosted panes on both sides of the front wall
-    this.winIn = basic(0xe8f4ff); this.winOut = basic(0xbfd8e8);
+    // windows: clear glass that catches the sky, the sides of the opening lined, and a frame on both sides of the wall
     for (const x of [-4.6, 4.6]) {
-      if (realWin) {
-        // clear glass that catches the sky, and the sides of the opening lined
-        add(g, box(1.5, 1.0, 0.012), M.glass, x, 1.65, 0.03).userData.noCast = true;
-        for (const [w, h, dx, dy] of [[1.5, 0.024, 0, -0.488], [1.5, 0.024, 0, 0.488], [0.024, 1.0, -0.738, 0], [0.024, 1.0, 0.738, 0]]) add(S, box(w, h, 0.37), trimM, x + dx, 1.65 + dy, 0.03);
-      }
+      add(g, box(1.5, 1.0, 0.012), M.glass, x, 1.65, 0.03).userData.noCast = true;
+      for (const [w, h, dx, dy] of [[1.5, 0.024, 0, -0.488], [1.5, 0.024, 0, 0.488], [0.024, 1.0, -0.738, 0], [0.024, 1.0, 0.738, 0]]) add(S, box(w, h, 0.37), trimM, x + dx, 1.65 + dy, 0.03);
       for (const side of [-1, 1]) { // -1 inside, +1 outside
-        const z = side < 0 ? -0.15 : 0.21, m = side < 0 ? this.winIn : this.winOut;
-        if (!realWin) keep(add(g, box(1.5, 1.0, 0.02), m, x, 1.65, z + side * 0.012));
+        const z = side < 0 ? -0.15 : 0.21;
         for (const [w, h, dx, dy] of [[1.66, 0.08, 0, 0.54], [1.66, 0.1, 0, -0.55], [0.08, 1.16, 0.79, 0], [0.08, 1.16, -0.79, 0], [0.05, 1.0, 0, 0], [1.5, 0.05, 0, 0]]) add(S, box(w, h, 0.05), trimM, x + dx, 1.65 + dy, z + side * 0.025);
       }
       add(S, box(1.7, 0.06, 0.16), trimM, x, 1.08, 0.29);
     }
     // sliding glass doors
     this.doors = [];
-    const gm = LITE ? new THREE.MeshBasicMaterial({ color: 0xcfe8f4, transparent: true, opacity: 0.35, depthWrite: false }) : M.glass;
     for (const s of [-1, 1]) {
       const d = keep(new THREE.Group()); d.position.set(s * 0.5, 0, 0); g.add(d);
-      add(d, box(0.94, 2.3, 0.02), gm, 0, 1.2, 0);
+      add(d, box(0.94, 2.3, 0.02), M.glass, 0, 1.2, 0);
       for (const [w, h, x, y] of [[1.0, 0.06, 0, 2.36], [1.0, 0.08, 0, 0.08], [0.05, 2.36, 0.475, 1.2], [0.05, 2.36, -0.475, 1.2]]) add(d, box(w, h, 0.05), M.alu, x, y, 0);
       add(d, box(0.02, 0.3, 0.06), M.steelD, -s * 0.4, 1.1, 0);
       this.doors.push({ g: d, s, open: 0 });
@@ -874,7 +857,7 @@ export class World {
     this.houses = [];
     for (const [hx, i] of [[-22, 0], [-12, 1], [8, 2], [18, 3]]) this.houses.push(this.buildHouse(g, S, hx, 18.5, P.house[i], i));
     // trees
-    const LF = LITE ? {} : { map: leafT, rough: 0.78 }, trunk = toon(0x7a5a3a, { map: grain, rough: 0.95 }), leaf = sway(toon(P.leaf, LF), 0.035, 1.5), leaf2 = sway(toon(new THREE.Color(P.leaf).multiplyScalar(0.8).getHex(), LF), 0.035, 1.5);
+    const LF = { map: leafT, rough: 0.78 }, trunk = toon(0x7a5a3a, { map: grain, rough: 0.95 }), leaf = sway(toon(P.leaf, LF), 0.035, 1.5), leaf2 = sway(toon(new THREE.Color(P.leaf).multiplyScalar(0.8).getHex(), LF), 0.035, 1.5);
     const leaf3 = sway(toon(new THREE.Color(P.leaf).lerp(new THREE.Color(0xfff0a0), 0.25).getHex(), LF), 0.035, 1.5);
     this.leafMat = leaf;
     this.blossomMat = sway(toon(0xf6b8cc, LF), 0.035, 1.5); this.blossomMat2 = sway(toon(0xfcd8e2, LF), 0.035, 1.5); this.blossomMat3 = sway(toon(0xee98b4, LF), 0.035, 1.5);
@@ -898,10 +881,10 @@ export class World {
       } else if (P.tree === 'blossom') {
         add(t, cyl(0.12, 0.22, 1.8, 8), trunk, 0, 0.9, 0); add(t, cyl(0.22, 0.3, 0.16, 8), trunk, 0, 0.08, 0);
         const pink = rnd() < 0.55;
-        crown(t, pink ? [this.blossomMat, this.blossomMat2, this.blossomMat3] : [leaf, leaf2, leaf3], 2.35, 0.8, LITE ? (far ? 4 : 5) : far ? 7 : 9, LITE ? 6 : 9);
+        crown(t, pink ? [this.blossomMat, this.blossomMat2, this.blossomMat3] : [leaf, leaf2, leaf3], 2.35, 0.8, far ? 7 : 9, 9);
       } else if (P.tree === 'round') {
         add(t, cyl(0.12, 0.22, 1.9, 8), trunk, 0, 0.95, 0); add(t, cyl(0.22, 0.3, 0.16, 8), trunk, 0, 0.08, 0);
-        crown(t, [leaf, leaf2, leaf3], 2.45, 0.85, LITE ? (far ? 4 : 5) : far ? 7 : 9, LITE ? 6 : 9);
+        crown(t, [leaf, leaf2, leaf3], 2.45, 0.85, far ? 7 : 9, 9);
       } else {
         add(t, cyl(0.1, 0.18, 2.4, 6), trunk, 0, 1.2, 0);
         for (let k = 0; k < 5; k++) { const br = add(t, cyl(0.025, 0.06, 1.1, 5), trunk, Math.cos(k * 1.3) * 0.3, 1.6 + k * 0.18, Math.sin(k * 1.3) * 0.3); br.rotation.set(Math.sin(k * 1.3) * 0.8, 0, -Math.cos(k * 1.3) * 0.8); }
@@ -1052,7 +1035,7 @@ export class World {
     }
     // falling snow, in the first town
     if (P.snow || P.bloom) {
-      const n = P.bloom ? (LITE ? 220 : 520) : 700, pos = new Float32Array(n * 3);
+      const n = P.bloom ? 520 : 700, pos = new Float32Array(n * 3);
       for (let k = 0; k < n; k++) { pos[k * 3] = (rnd() - 0.5) * 40; pos[k * 3 + 1] = rnd() * 10; pos[k * 3 + 2] = (rnd() - 0.5) * 40; }
       this.fall = P.bloom ? 0.35 : 0.8;
       this.snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: P.bloom ? 0xffc8d8 : 0xffffff, size: P.bloom ? 0.06 : 0.07, map: softDot, transparent: true, depthWrite: false }));
@@ -1590,17 +1573,16 @@ export class World {
     if (n) { top.set(grim ? 0x050203 : 0x0c1024); bot.set(grim ? 0x1a0c0c : 0x24304c); }
     this.skyMat.uniforms.top.value.copy(top); this.skyMat.uniforms.bot.value.copy(bot);
     this.scene.fog.color.copy(bot);
-    this.scene.fog.near = grim ? 14 : LITE ? 30 : 34; this.scene.fog.far = grim ? 52 : LITE ? 80 : 115;
+    this.scene.fog.near = grim ? 14 : 34; this.scene.fog.far = grim ? 52 : 115;
     this.skyMat.uniforms.sunK.value = n ? 0 : grim ? 0.15 : act === 2 ? 0.6 : 1;
     if (this.shadows) this.sun.castShadow = !n;
     if (this.snow && this.pal.bloom) this.snow.material.color.set(grim ? 0x8a8480 : act === 2 ? 0xead0d6 : 0xffc8d8);
-    // (with light from the whole sky as well, the graphics card needs less flat fill and a stronger sun)
-    const SK = LITE ? 1 : 2.4, HK = LITE ? 1 : 0.4;
+    // (with light from the whole sky as well, it needs less flat fill and a stronger sun)
+    const SK = 2.4, HK = 0.4;
     this.sun.intensity = (n ? 0.05 : grim ? 0.35 : 0.9) * SK;
     this.hemi.intensity = this.hemiBase = (n ? 0.3 : grim ? 0.5 : 0.85) * HK;
     for (const L of this.lamps) { const on = n && !L.broken; L.pool.visible = on; L.bulb.material.color.set(on ? 0xfff0c0 : L.broken ? 0x3a3a3a : 0xd8d4c8); }
     this.houseLights();
-    this.winOut.color.set(n ? 0xffe6b0 : grim ? 0xa8b0b4 : 0xbfd8e8); this.winIn.color.set(n ? 0x1a2238 : grim ? 0x9aa4a8 : 0xe8f4ff);
     sceneryNight(this, n, act);
     if (this.scene.environment !== undefined) this.makeEnv();
   }

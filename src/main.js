@@ -1256,7 +1256,7 @@ function loop(now) {
   try { frame(dt); } catch (e) { console.error(e); }
 }
 async function boot() {
-  if (!world) { darkLines([window.__noWorldMsg || 'This game needs WebGL, which this browser has turned off.'], () => {}); return; }
+  if (!world) { darkLines(['This game needs WebGL, which this browser can\'t use. Try Chrome, Edge, Safari or Firefox on a computer or phone.'], () => {}); return; }
   // the signs and posters are painted with the game's font, so wait (briefly) for it
   try { await Promise.race([Promise.all(['bold 30px Fredoka', '600 22px Fredoka'].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]); } catch { /* draw with what we have */ }
   buildWorld();

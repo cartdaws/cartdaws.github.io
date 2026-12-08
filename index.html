@@ -6,22 +6,13 @@
   <meta name="theme-color" content="#f6c4cc" />
   <meta name="description" content="Run a cheerful little wellness clinic in a cosy toy-town. Gather, extract, upgrade, and help the whole town look on the bright side." />
   <title>Bright Side Clinic</title>
-  <!--ps4-redirect-->
   <script>
-  // PS4 and other browsers that can't run this version (no WebGL or no modern scripts) get the console edition. ?full skips this.
-  (function () {
-    if (/[?&]full\b/.test(location.search)) return;
-    var ua = navigator.userAgent || '', gl = false;
-    try { var c = document.createElement('canvas'), x = c.getContext('webgl') || c.getContext('experimental-webgl'); gl = !!x; if (x && x.getExtension) { var l = x.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } } catch (e) {}
-    if (/PlayStation/i.test(ua) || !gl || !('noModule' in document.createElement('script'))) location.replace('ps4.html' + location.hash);
-  })();
   // An older game on this address saved itself for offline play: clear that so it never shows up instead of this one.
   (function () {
     try { if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) navigator.serviceWorker.getRegistrations().then(function (rs) { for (var i = 0; i < rs.length; i++) rs[i].unregister(); }); } catch (e) {}
     try { if (window.caches && caches.keys) caches.keys().then(function (ks) { for (var i = 0; i < ks.length; i++) if (/^intruder/.test(ks[i])) caches['delete'](ks[i]); }); } catch (e) {}
   })();
   </script>
-  <!--/ps4-redirect-->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
