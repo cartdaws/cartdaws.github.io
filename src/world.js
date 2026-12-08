@@ -1,15 +1,22 @@
 // Everything you can see: the clinic, the town around it, and the things lying about.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildScenery, updateScenery, sceneryNight } from './scenery.js';
+import { makePost } from './post.js';
 
 // ------------------------------------------------ materials and shapes
 // The console edition draws without WebGL: some extras (relief, shadows, swaying, tufts of grass) are left out there
 export const LITE = typeof window !== 'undefined' && !!window.__ps4;
 const grad = (() => { const d = new Uint8Array([90, 160, 220, 255]); const t = new THREE.DataTexture(d, 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 // (a texture with a relief map brings it along)
-export const toon = (c, o = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: grad, ...(o.map && o.map.normal && !LITE && !o.normalMap ? { normalMap: o.map.normal, normalScale: new THREE.Vector2(0.9, 0.9) } : {}), ...o });
+// With a graphics card, surfaces are lit the way real ones are (rough or shiny, metal or not, with light from the sky
+// all round them); the console edition keeps its simple banded shading. rough and metal say what a surface is like.
+export const toon = (c, o = {}) => {
+  const { rough = 0.82, metal = 0, ...rest } = o;
+  if (LITE) return new THREE.MeshToonMaterial({ color: c, gradientMap: grad, ...rest });
+  return new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal, ...(o.map && o.map.normal && !o.normalMap ? { normalMap: o.map.normal, normalScale: new THREE.Vector2(0.9, 0.9) } : {}), ...rest });
+};
 export const basic = (c, o = {}) => new THREE.MeshBasicMaterial({ color: c, ...o });
 export const glow = (c, o = 1) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false });
 export const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
@@ -17,8 +24,29 @@ export const rbox = (w, h, d, r = 0.03, s = 2) => new RoundedBoxGeometry(w, h, d
 export const cyl = (rt, rb, h, s = 12, open = false) => new THREE.CylinderGeometry(rt, rb, h, s, 1, open);
 export const sph = (r, a = 12, b = 9) => new THREE.SphereGeometry(r, a, b);
 export const cap = (r, l, a = 4, b = 8) => new THREE.CapsuleGeometry(r, l, a, b);
+// a lumpy, leafy clump (a tree's crown): a ball pushed in and out by noise, its shading kept soft and round
+let blobN = 0; // (its own count, so the town's layout, which comes from rnd, stays the same)
+export function blob(r, seg = 9, lump = 0.32) {
+  if (LITE) return sph(r, seg, seg - 2);
+  const g = mergeVertices(new THREE.IcosahedronGeometry(r, 3).deleteAttribute('normal').deleteAttribute('uv'));
+  const p = g.attributes.position, o = (blobN++ * 7.31) % 50, v = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); n.copy(v).normalize();
+    const k = 1 + (vnoise(n.x * 2.3 + o, n.y * 2.1 + n.z * 1.7) - 0.5) * lump + (vnoise(n.x * 6 + o, n.z * 6 + n.y * 4) - 0.5) * lump * 0.45 - Math.max(0, -n.y) * 0.18;
+    p.setXYZ(i, v.x * k, v.y * k, v.z * k);
+  }
+  g.computeVertexNormals();
+  // shade it mostly as a ball, a little as its lumps
+  const N = g.attributes.normal, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize(); n.fromBufferAttribute(N, i).lerp(v, 0.55).normalize(); N.setXYZ(i, n.x, n.y, n.z);
+    uv[i * 2] = Math.atan2(v.z, v.x) / Math.PI * 1.5 + 1.5; uv[i * 2 + 1] = v.y * 1.2;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
 export const add = (p, g, m, x = 0, y = 0, z = 0, ry = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.y = ry; p.add(o); return o; };
-export const VC = toon(0xffffff, { vertexColors: true });
+export const VC = toon(0xffffff, { vertexColors: true, rough: 0.7 });
 
 const hasDoc = typeof document !== 'undefined';
 let seed = 7; export const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -225,17 +253,18 @@ if (softDot) softDot.radial = true; if (shadowTex) shadowTex.radial = true; if (
 export const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 
 export const M = {
-  white: toon(0xfaf6ee), cream: toon(0xf3e6d0), wood: toon(0xd8aa78, { map: grain }), woodD: toon(0x9a6a44, { map: grain }),
-  steelD: toon(0x7a808a), chrome: toon(0xe4e8ee), dark: toon(0x2e2a30), rubber: toon(0x3a3438), vinyl: toon(0x7ac4c0),
-  cork: toon(0xffffff, { map: corkT }), paper: toon(0xf6eedc), plant: toon(0x5f9e62), plantD: toon(0x467e4c), pot: toon(0xc8704a), brass: toon(0xe0b050),
-  soil: toon(0x5a3e2c), pink: toon(0xe0607a), pinkL: toon(0xf6c4cc), mint: toon(0xbfe6d6), leather: toon(0x5a3a2a), iron: toon(0x4a4448),
-  glass: new THREE.MeshBasicMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.3, depthWrite: false }),
+  white: toon(0xfaf6ee, { rough: 0.6 }), cream: toon(0xf3e6d0, { rough: 0.7 }), wood: toon(0xd8aa78, { map: grain, rough: 0.62 }), woodD: toon(0x9a6a44, { map: grain, rough: 0.58 }),
+  steelD: toon(0x8a9098, { rough: 0.38, metal: 0.8 }), chrome: toon(0xe4e8ee, { rough: 0.16, metal: 1 }), alu: toon(0xc4c8ce, { rough: 0.6, metal: 0.85 }), dark: toon(0x2e2a30, { rough: 0.55 }), rubber: toon(0x3a3438, { rough: 0.95 }), vinyl: toon(0x7ac4c0, { rough: 0.42 }),
+  cork: toon(0xffffff, { map: corkT, rough: 0.95 }), paper: toon(0xf6eedc, { rough: 0.92 }), plant: toon(0x5f9e62, { rough: 0.6 }), plantD: toon(0x467e4c, { rough: 0.6 }), pot: toon(0xc8704a, { rough: 0.85 }), brass: toon(0xe0b050, { rough: 0.3, metal: 1 }),
+  soil: toon(0x5a3e2c, { rough: 1 }), pink: toon(0xe0607a, { rough: 0.5 }), pinkL: toon(0xf6c4cc, { rough: 0.6 }), mint: toon(0xbfe6d6, { rough: 0.7 }), leather: toon(0x5a3a2a, { rough: 0.5 }), iron: toon(0x4a4448, { rough: 0.5, metal: 0.7 }),
+  glass: LITE ? new THREE.MeshBasicMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.3, depthWrite: false }) : new THREE.MeshPhysicalMaterial({ color: 0xe4f0f6, transparent: true, opacity: 0.16, roughness: 0.06, metalness: 0, specularIntensity: 0.2, envMapIntensity: 7, depthWrite: false }),
   blood: basic(0x5a0008, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), bloodW: basic(0x7a000e, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
 };
 export const felt = (c) => toon(c, { map: feltT });
 export const TIER = { sp: 0xffd860, joy: 0xff8ab0, soul: 0x8a1020 };
 
 // Many small shapes painted with vertex colours, merged into one mesh (cheap to draw)
+const _gc = new THREE.Color();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 export class Parts {
   constructor() { this.list = []; }
@@ -360,11 +389,11 @@ export class World {
     this.canvas = canvas; this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 1.5 : 1.25));
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = LITE ? 1.05 : 0.95;
     this.renderer.autoClear = false;
     // real shadows from the sun, on the best picture setting
     this.shadows = quality === 'high' && !LITE && !!this.renderer.shadowMap;
-    if (this.shadows) { this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; }
+    if (this.shadows) { this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; }
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.06, 150); this.camera.rotation.order = 'YXZ';
     this.player = { x: 4.2, z: -3.4, y: 0.04, yaw: Math.PI * 0.62, pitch: -0.05, bob: 0 };
     this.time = 0; this.bright = false; this.act = 1; this.agents = []; this.doorLocked = false;
@@ -375,7 +404,7 @@ export class World {
     this.held = new THREE.Group(); this.heldScene.add(this.held); this.heldSig = '';
     this.resize();
   }
-  resize() { const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight; this.renderer.setSize(w, h, false); this.camera.aspect = this.heldCam.aspect = w / h; this.baseFov = this.camera.fov = w / h < 0.8 ? 82 : 72; this.camera.updateProjectionMatrix(); this.heldCam.updateProjectionMatrix(); }
+  resize() { const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight; this.renderer.setSize(w, h, false); this.camera.aspect = this.heldCam.aspect = w / h; this.baseFov = this.camera.fov = w / h < 0.8 ? 82 : 72; this.camera.updateProjectionMatrix(); this.heldCam.updateProjectionMatrix(); this.post?.resize(w, h); }
 
   // build (or rebuild, after moving town) everything
   build(town = 0) {
@@ -383,8 +412,8 @@ export class World {
     this.scene = new THREE.Scene(); this.scene.add(this.camera);
     this.town = town; this.solids = []; this.pickables = []; this.items = []; this.fields = {}; this.raised = []; this.hedgeM = null;
     this.pal = [
-      { name: 'spring', ground: 0x8cc46a, gdots: ['#7ab45a', '#a0d47a', '#9ccc70', '#f6f0a0', '#ffffff', '#f6b0c8'], top: 0x7cc0f0, bot: 0xe8f6f0, leaf: 0x5aa85a, snow: false, bloom: true, house: [0xf6c4cc, 0xbfe6d6, 0xf6e3a8, 0xc8d8f6], tree: 'blossom' },
-      { name: 'autumn', ground: 0x9aa86a, gdots: ['#8a9a5a', '#b0b878', '#c89a4a'], top: 0xa8c8e0, bot: 0xf2dcc0, leaf: 0xd8803a, snow: false, house: [0xe8b890, 0xd8c8a0, 0xc8a8a0, 0xb8c8a8], tree: 'round' },
+      { name: 'spring', ground: 0x7cb85a, gdots: ['#6aa64c', '#94c86c', '#86bc60', '#f6f0a0', '#ffffff', '#f6b0c8'], top: 0x5aa6e8, bot: 0xdcebf0, leaf: 0x5aa85a, snow: false, bloom: true, house: [0xf6c4cc, 0xbfe6d6, 0xf6e3a8, 0xc8d8f6], tree: 'blossom' },
+      { name: 'autumn', ground: 0x92a262, gdots: ['#8a9a5a', '#b0b878', '#c89a4a'], top: 0x86b4dc, bot: 0xf0dcc4, leaf: 0xd8803a, snow: false, house: [0xe8b890, 0xd8c8a0, 0xc8a8a0, 0xb8c8a8], tree: 'round' },
       { name: 'grey', ground: 0x6a7a6a, gdots: ['#5a6a5a', '#7a8a78', '#6a6a60'], top: 0x8a949c, bot: 0xb8bcc0, leaf: 0x4a5a4a, snow: false, house: [0xa8a49a, 0x9aa0a4, 0xb0a090, 0x8a9490], tree: 'pine' },
       { name: 'dead', ground: 0x8a8070, gdots: ['#7a7060', '#9a8a78', '#6a6050'], top: 0x5a5250, bot: 0x8a7a70, leaf: 0x3a3a30, snow: false, house: [0x8a8078, 0x7a7470, 0x908070, 0x706a68], tree: 'bare' },
     ][Math.min(town, 3)];
@@ -393,7 +422,7 @@ export class World {
     this.sun = new THREE.DirectionalLight(0xfff0dd, 0.95); this.sun.position.copy(this.sunDir).multiplyScalar(30); this.scene.add(this.sun);
     if (this.shadows) {
       const sh = this.sun.shadow, c = sh.camera; this.sun.castShadow = true; sh.mapSize.set(2048, 2048);
-      c.left = c.bottom = -26; c.right = c.top = 26; c.near = 2; c.far = 90; sh.bias = -0.0006; sh.normalBias = 0.04; c.updateProjectionMatrix();
+      c.left = c.bottom = -26; c.right = c.top = 26; c.near = 2; c.far = 90; sh.bias = -0.0006; sh.normalBias = 0.04; sh.radius = 2.5; c.updateProjectionMatrix();
       this.scene.add(this.sun.target);
     }
     // a gradient sky that follows you about
@@ -413,6 +442,29 @@ export class World {
     this.buildAnim();
     this.buildGrid();
     this.shadowPass();
+    this.makeEnv();
+    // the after-effects, on the best picture setting
+    if (!LITE && this.quality === 'high') { if (!this.post) { try { this.post = makePost(this.renderer, this.scene, this.camera); } catch (e) { console.error(e); this.post = null; } } else this.post.set(this.scene, this.camera); }
+  }
+  // light from the whole sky (and the ground) all round, for surfaces to pick up and reflect: made from the sky as it is now
+  makeEnv() {
+    if (LITE || !this.renderer.capabilities) return;
+    if (!this.pmrem) {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer); this.envScene = new THREE.Scene();
+      this.envMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false,
+        uniforms: { top: { value: new THREE.Color() }, bot: { value: new THREE.Color() }, gnd: { value: new THREE.Color() }, sunD: { value: new THREE.Vector3() }, sunK: { value: 1 } },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform vec3 top, bot, gnd, sunD; uniform float sunK; varying vec3 vP; void main(){ vec3 d = normalize(vP); vec3 c = d.y > 0.0 ? mix(bot, top, pow(clamp(d.y * 1.6, 0.0, 1.0), 0.7)) : mix(bot * 0.7, gnd, smoothstep(0.0, 0.25, -d.y)); float s = max(dot(d, sunD), 0.0); c += vec3(1.0, 0.92, 0.8) * (pow(s, 200.0) * 5.0 + pow(s, 12.0) * 0.35) * sunK; gl_FragColor = vec4(c, 1.0); }',
+      });
+      this.envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), this.envMat));
+    }
+    const U = this.envMat.uniforms, S = this.skyMat.uniforms;
+    U.top.value.copy(S.top.value); U.bot.value.copy(S.bot.value); U.sunD.value.copy(this.sunDir); U.sunK.value = S.sunK.value;
+    U.gnd.value.set(this.pal.ground).lerp(_gc.set(0x8a7c6c), 0.55).multiplyScalar(this.night ? 0.04 : this.act >= 3 ? 0.25 : 0.45);
+    const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 50);
+    this.envRT?.dispose(); this.envRT = rt;
+    this.scene.environment = rt.texture; this.heldScene.environment = rt.texture;
   }
   // which things cast and catch the sun's shadows (run again now and then, for people and things added later)
   shadowPass() {
@@ -440,16 +492,25 @@ export class World {
     this.wallMats = { wallM, wallT, lowM };
     const skirtM = toon(0xffffff), cornM = toon(0xfffaf2);
     // walls: a box each (and a solid each), with a coloured band a touch proud of every face and end
-    const wall = (x0, z0, x1, z1, inner = wallM) => {
+    // (hole: [x0, x1, y0, y1], an opening right through a wall that runs along x, for a real window)
+    const holed = (w, h, d, cx, cy, cz, hole, mat, su, sv) => {
+      const piece = (x0, x1, y0, y1) => { const pw = x1 - x0, ph = y1 - y0, px = (x0 + x1) / 2, py = (y0 + y1) / 2; if (pw > 0.001 && ph > 0.001) add(S, uvw(box(pw, ph, d), px, py, cz, su, sv), mat, px, py, cz); };
+      const [a, b, y0, y1] = hole, L = cx - w / 2, R = cx + w / 2, B = cy - h / 2, Tp = cy + h / 2;
+      piece(L, a, B, Tp); piece(b, R, B, Tp); piece(a, b, B, y0); piece(a, b, y1, Tp);
+    };
+    const wall = (x0, z0, x1, z1, inner = wallM, hole = null) => {
       const w = Math.abs(x1 - x0) || T, d = Math.abs(z1 - z0) || T, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-      add(S, uvw(box(w, H, d), cx, H / 2, cz, 1.1, 1.1), inner, cx, H / 2, cz);
+      if (hole) holed(w, H, d, cx, H / 2, cz, hole, inner, 1.1, 1.1);
+      else add(S, uvw(box(w, H, d), cx, H / 2, cz, 1.1, 1.1), inner, cx, H / 2, cz);
       add(S, box(w + 0.04, 1.0, d + 0.04), lowM, cx, 0.5, cz);
       add(S, box(w + 0.05, 0.05, d + 0.05), trimM, cx, 1.02, cz);
       add(S, box(w + 0.06, 0.12, d + 0.06), skirtM, cx, 0.1, cz);
       add(S, box(w + 0.08, 0.08, d + 0.08), cornM, cx, H - 0.06, cz);
       this.solid(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2);
     };
-    wall(-8, 0, -1, 0); wall(1, 0, 8, 0);
+    // (the front windows are real openings with glass in, where there's a graphics card to show what's through them)
+    const realWin = !LITE, winHole = (x) => (realWin ? [x - 0.75, x + 0.75, 1.15, 2.15] : null);
+    wall(-8, 0, -1, 0, wallM, winHole(-4.6)); wall(1, 0, 8, 0, wallM, winHole(4.6));
     wall(-8.15, -16, 8.15, -16); wall(-8, -15.85, -8, -0.15); wall(8, -15.85, 8, -0.15);
     wall(-7.85, -6, -1.2, -6, wallT); wall(1.2, -6, 7.85, -6, wallT);
     add(S, box(2, H - 2.4, T), wallM, 0, 2.4 + (H - 2.4) / 2, 0);
@@ -459,7 +520,8 @@ export class World {
     add(S, box(2.16, 0.1, T + 0.06), trimM, 0, 2.43, 0); add(S, box(2.56, 0.1, T + 0.06), trimM, 0, 2.43, -6);
     // brick skin outside, set just off the outer faces, with a gap for the door
     const skin = (w, d, x, z, h = H + 0.3, y = (H + 0.3) / 2) => add(S, uvw(box(w, h, d), x, y, z, 2, 1.6), outM, x, y, z);
-    skin(7.12, 0.04, -4.64, 0.19); skin(7.12, 0.04, 4.64, 0.19); skin(1.96, 0.04, 0, 0.19, H + 0.3 - 2.48, 2.48 + (H + 0.3 - 2.48) / 2);
+    if (realWin) for (const s of [-1, 1]) holed(7.12, H + 0.3, 0.04, s * 4.64, (H + 0.3) / 2, 0.19, winHole(s * 4.6), outM, 2, 1.6);
+    else { skin(7.12, 0.04, -4.64, 0.19); skin(7.12, 0.04, 4.64, 0.19); } skin(1.96, 0.04, 0, 0.19, H + 0.3 - 2.48, 2.48 + (H + 0.3 - 2.48) / 2);
     skin(16.5, 0.04, 0, -16.19); skin(0.04, 16.5, -8.19, -8); skin(0.04, 16.5, 8.19, -8);
     add(S, box(7.14, 0.3, 0.1), toon(0xe8dcd0), -4.65, 0.15, 0.26); add(S, box(7.14, 0.3, 0.1), toon(0xe8dcd0), 4.65, 0.15, 0.26); // plinth
     // roof, with a lip, and a little box on top
@@ -486,8 +548,10 @@ export class World {
     // the sign over the door, a striped awning, planters
     this.signTex = canvasTex(512, 128, () => {});
     this.drawSign();
-    add(S, rbox(4.5, 1.0, 0.14, 0.05), M.white, 0, 3.7, 0.32);
-    add(S, box(4.3, 0.84, 0.01), toon(0xffffff, { map: this.signTex }), 0, 3.7, 0.395);
+    // (stood up on the roof, clear of its edge, on two posts)
+    add(S, rbox(4.5, 1.0, 0.14, 0.05), M.white, 0, 4.12, 0.36);
+    add(S, box(4.3, 0.84, 0.01), toon(0xffffff, { map: this.signTex }), 0, 4.12, 0.435);
+    for (const x of [-1.6, 1.6]) { add(S, box(0.08, 0.7, 0.08), M.steelD, x, 3.8, 0.22); add(S, box(0.06, 0.06, 0.5), M.steelD, x, 3.6, 0.05).rotation.x = -0.5; }
     const stripes = canvasTex(256, 64, (c, w, h) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff6ee' : '#e0607a'; c.fillRect(i * 32, 0, 32, h); } });
     const aw = add(S, box(3.4, 0.06, 1.3), toon(0xffffff, { map: stripes }), 0, 2.78, 0.86); aw.rotation.x = 0.18;
     const awEdge = canvasTex(256, 32, (c, w, h) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff6ee' : '#e0607a'; c.beginPath(); c.moveTo(i * 32, 0); c.lineTo(i * 32 + 32, 0); c.lineTo(i * 32 + 16, h); c.fill(); } });
@@ -502,20 +566,25 @@ export class World {
     // windows: frosted panes on both sides of the front wall
     this.winIn = basic(0xe8f4ff); this.winOut = basic(0xbfd8e8);
     for (const x of [-4.6, 4.6]) {
+      if (realWin) {
+        // clear glass that catches the sky, and the sides of the opening lined
+        add(g, box(1.5, 1.0, 0.012), M.glass, x, 1.65, 0.03).userData.noCast = true;
+        for (const [w, h, dx, dy] of [[1.5, 0.024, 0, -0.488], [1.5, 0.024, 0, 0.488], [0.024, 1.0, -0.738, 0], [0.024, 1.0, 0.738, 0]]) add(S, box(w, h, 0.37), trimM, x + dx, 1.65 + dy, 0.03);
+      }
       for (const side of [-1, 1]) { // -1 inside, +1 outside
         const z = side < 0 ? -0.15 : 0.21, m = side < 0 ? this.winIn : this.winOut;
-        keep(add(g, box(1.5, 1.0, 0.02), m, x, 1.65, z + side * 0.012));
+        if (!realWin) keep(add(g, box(1.5, 1.0, 0.02), m, x, 1.65, z + side * 0.012));
         for (const [w, h, dx, dy] of [[1.66, 0.08, 0, 0.54], [1.66, 0.1, 0, -0.55], [0.08, 1.16, 0.79, 0], [0.08, 1.16, -0.79, 0], [0.05, 1.0, 0, 0], [1.5, 0.05, 0, 0]]) add(S, box(w, h, 0.05), trimM, x + dx, 1.65 + dy, z + side * 0.025);
       }
       add(S, box(1.7, 0.06, 0.16), trimM, x, 1.08, 0.29);
     }
     // sliding glass doors
     this.doors = [];
-    const gm = new THREE.MeshBasicMaterial({ color: 0xcfe8f4, transparent: true, opacity: 0.35, depthWrite: false });
+    const gm = LITE ? new THREE.MeshBasicMaterial({ color: 0xcfe8f4, transparent: true, opacity: 0.35, depthWrite: false }) : M.glass;
     for (const s of [-1, 1]) {
       const d = keep(new THREE.Group()); d.position.set(s * 0.5, 0, 0); g.add(d);
       add(d, box(0.94, 2.3, 0.02), gm, 0, 1.2, 0);
-      for (const [w, h, x, y] of [[1.0, 0.06, 0, 2.36], [1.0, 0.08, 0, 0.08], [0.05, 2.36, 0.475, 1.2], [0.05, 2.36, -0.475, 1.2]]) add(d, box(w, h, 0.05), M.chrome, x, y, 0);
+      for (const [w, h, x, y] of [[1.0, 0.06, 0, 2.36], [1.0, 0.08, 0, 0.08], [0.05, 2.36, 0.475, 1.2], [0.05, 2.36, -0.475, 1.2]]) add(d, box(w, h, 0.05), M.alu, x, y, 0);
       add(d, box(0.02, 0.3, 0.06), M.steelD, -s * 0.4, 1.1, 0);
       this.doors.push({ g: d, s, open: 0 });
     }
@@ -789,7 +858,7 @@ export class World {
     const S = new THREE.Group(); g.add(S);
     const P = this.pal;
     // the ground: grass, in patches lighter and darker (vertex colours) under a detailed texture
-    g.add(this.ground = groundMesh(toon(0xffffff, { map: speckle('#' + new THREE.Color(P.ground).getHexString(), P.gdots), vertexColors: true })));
+    g.add(this.ground = groundMesh(toon(0xffffff, { map: speckle('#' + new THREE.Color(P.ground).getHexString(), P.gdots), vertexColors: true, rough: 1, envMapIntensity: 0.6 })));
     const asphalt = toon(0xffffff, { map: asphaltT }), pave = toon(0xe8e4dc, { map: paving }), curb = toon(0xc8c2b8);
     const paveBox = (w, h, d, x, y, z) => add(S, uvw(box(w, h, d), x, y, z, 2, 2), pave, x, y, z);
     add(S, box(124, 0.03, 4), toon(0xffffff, { map: (() => { const t = asphaltT.clone(); t.repeat.set(31, 2); t.needsUpdate = true; return t; })() }), 0, 0.015, 10); this.raise(-32, 8, 32, 12, 0.03);
@@ -805,16 +874,16 @@ export class World {
     this.houses = [];
     for (const [hx, i] of [[-22, 0], [-12, 1], [8, 2], [18, 3]]) this.houses.push(this.buildHouse(g, S, hx, 18.5, P.house[i], i));
     // trees
-    const trunk = toon(0x7a5a3a, { map: grain }), leaf = sway(toon(P.leaf), 0.035, 1.5), leaf2 = sway(toon(new THREE.Color(P.leaf).multiplyScalar(0.8).getHex()), 0.035, 1.5);
-    const leaf3 = sway(toon(new THREE.Color(P.leaf).lerp(new THREE.Color(0xfff0a0), 0.25).getHex()), 0.035, 1.5);
+    const LF = LITE ? {} : { map: leafT, rough: 0.78 }, trunk = toon(0x7a5a3a, { map: grain, rough: 0.95 }), leaf = sway(toon(P.leaf, LF), 0.035, 1.5), leaf2 = sway(toon(new THREE.Color(P.leaf).multiplyScalar(0.8).getHex(), LF), 0.035, 1.5);
+    const leaf3 = sway(toon(new THREE.Color(P.leaf).lerp(new THREE.Color(0xfff0a0), 0.25).getHex(), LF), 0.035, 1.5);
     this.leafMat = leaf;
-    this.blossomMat = sway(toon(0xf6b8cc), 0.035, 1.5); this.blossomMat2 = sway(toon(0xfcd8e2), 0.035, 1.5); this.blossomMat3 = sway(toon(0xee98b4), 0.035, 1.5);
+    this.blossomMat = sway(toon(0xf6b8cc, LF), 0.035, 1.5); this.blossomMat2 = sway(toon(0xfcd8e2, LF), 0.035, 1.5); this.blossomMat3 = sway(toon(0xee98b4, LF), 0.035, 1.5);
     // a crown of leafy clumps round a few branches
     const crown = (t, mats, h, spread, n, seg) => {
       for (let k = 0; k < 3; k++) { const a = k * 2.1 + rnd(), br = add(t, cyl(0.04, 0.08, 1.0, 5), trunk, Math.cos(a) * 0.28, h - 0.55, Math.sin(a) * 0.28); br.rotation.set(Math.sin(a) * 0.75, 0, -Math.cos(a) * 0.75); }
       for (let k = 0; k < n; k++) {
         const a = k / n * Math.PI * 2 + rnd() * 0.6, rr = k === 0 ? 0 : spread * (0.45 + rnd() * 0.55), y = h + (k === 0 ? 0.35 : (rnd() - 0.35) * 0.9), r = k === 0 ? 0.85 : 0.42 + rnd() * 0.3;
-        const c = add(t, sph(r, seg, seg - 2), mats[k % mats.length], Math.cos(a) * rr, y, Math.sin(a) * rr); c.scale.y = 0.85; c.rotation.y = rnd() * 3;
+        const c = add(t, blob(r, seg), mats[k % mats.length], Math.cos(a) * rr, y, Math.sin(a) * rr); c.scale.y = 0.85; c.rotation.y = rnd() * 3;
       }
     };
     const tree = (x, z, s = 1, far = false) => {
@@ -843,7 +912,7 @@ export class World {
     for (let k = 0; k < 44; k++) { const x = -29 + rnd() * 58, z = 25 + rnd() * 17; if (Math.abs(x) < 3.5) continue; tree(x, z, 0.8 + rnd() * 0.6, true); }
     // a playground: swings, a slide, a sandpit
     const pg = new THREE.Group(); pg.position.set(20, 0, 3.6); g.add(pg); const pgS = new THREE.Group(); pg.add(pgS);
-    for (const s of [-1, 1]) for (const d of [-0.5, 0.5]) { const l = add(pgS, cyl(0.05, 0.05, 2.3, 8), M.pink, s * 1.15, 1.11, d * 0.6); l.rotation.x = d * 0.5; }
+    for (const s of [-1, 1]) for (const d of [-0.5, 0.5]) { const l = add(pgS, cyl(0.05, 0.05, 2.3, 8), M.pink, s * 1.15, 1.11, d * 0.6); l.rotation.x = -d * 0.5; }
     add(pgS, cyl(0.055, 0.055, 2.42, 8), M.pink, 0, 2.2, 0).rotation.z = Math.PI / 2;
     mergeStatic(pgS);
     this.swings = [];
@@ -1525,12 +1594,15 @@ export class World {
     this.skyMat.uniforms.sunK.value = n ? 0 : grim ? 0.15 : act === 2 ? 0.6 : 1;
     if (this.shadows) this.sun.castShadow = !n;
     if (this.snow && this.pal.bloom) this.snow.material.color.set(grim ? 0x8a8480 : act === 2 ? 0xead0d6 : 0xffc8d8);
-    this.sun.intensity = n ? 0.05 : grim ? 0.35 : 0.9;
-    this.hemi.intensity = n ? 0.3 : grim ? 0.5 : 0.85;
+    // (with light from the whole sky as well, the graphics card needs less flat fill and a stronger sun)
+    const SK = LITE ? 1 : 2.4, HK = LITE ? 1 : 0.4;
+    this.sun.intensity = (n ? 0.05 : grim ? 0.35 : 0.9) * SK;
+    this.hemi.intensity = this.hemiBase = (n ? 0.3 : grim ? 0.5 : 0.85) * HK;
     for (const L of this.lamps) { const on = n && !L.broken; L.pool.visible = on; L.bulb.material.color.set(on ? 0xfff0c0 : L.broken ? 0x3a3a3a : 0xd8d4c8); }
     this.houseLights();
     this.winOut.color.set(n ? 0xffe6b0 : grim ? 0xa8b0b4 : 0xbfd8e8); this.winIn.color.set(n ? 0x1a2238 : grim ? 0x9aa4a8 : 0xe8f4ff);
     sceneryNight(this, n, act);
+    if (this.scene.environment !== undefined) this.makeEnv();
   }
 
   update(dt) {
@@ -1586,8 +1658,25 @@ export class World {
     }
     if (this.bright) { this.hemi.intensity = Math.max(this.hemi.intensity, 1.0); this.scene.fog.near = 400; this.scene.fog.far = 500; }
     if (this.noRender || this.covered2d) return;
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    // less light from the sky indoors
+    if (this.scene.environment) {
+      // (indoors the sky only comes in at the windows: less of it, and more plain fill from the lights instead)
+      const inside = p.x > -8 && p.x < 8 && p.z < 0.15 && p.z > -16, k = Math.min(1, dt * 3);
+      this.inK = (this.inK ?? (inside ? 1 : 0)) + ((inside ? 1 : 0) - (this.inK ?? 0)) * k;
+      this.scene.environmentIntensity = 0.52 - this.inK * 0.32;
+      if (!this.bright && this.hemiBase !== undefined) { this.hemi.intensity = this.hemiBase * (1 + this.inK * 1.7); this.hemi.groundColor.copy(this.hemiG0 || (this.hemiG0 = this.hemi.groundColor.clone())).lerp(_gc.set(0xe8dccc), this.inK); }
+    }
+    // on a slower machine, give up the costliest after-effects one by one rather than the frame rate
+    if (this.post && !window.__noAdapt) {
+      const A = this.adapt || (this.adapt = { t: -6, slow: 0, step: 0 });
+      A.t += dt; if (A.t > 0 && dt > 0.026) A.slow += dt;
+      if (A.t > 4) {
+        if (A.slow / A.t > 0.55 && A.step < 3) { A.step++; if (A.step === 1) this.post.ao.enabled = false; else if (A.step === 2) { this.renderer.setPixelRatio(1); this.resize(); } else this.post.bloom.enabled = false; }
+        A.t = 0; A.slow = 0;
+      }
+    }
+    if (this.post) this.post.render(dt);
+    else { this.renderer.clear(); this.renderer.render(this.scene, this.camera); }
     if (this.held.children.length) { this.renderer.clearDepth(); this.renderer.render(this.heldScene, this.heldCam); }
   }
 }

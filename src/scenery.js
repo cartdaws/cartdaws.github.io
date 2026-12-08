@@ -161,12 +161,26 @@ export function buildScenery(w) {
       const br = new THREE.Group(); br.position.set(5.5, 0.0, 1.95); S.add(br);
       for (let k = 0; k < 4; k++) { const hoop = add(br, new THREE.TorusGeometry(0.28, 0.02, 5, 12, Math.PI), M.steelD, -0.6 + k * 0.4, 0.04, 0); hoop.rotation.y = Math.PI / 2; }
       for (const [x, col] of [[-0.4, 0xe0607a], [0.4, 0x7ac4c0]]) {
+        // a proper bicycle, side on along its own x: a diamond frame, fork and stays, saddle, bars, spoked wheels
         const b = new THREE.Group(); b.position.set(x, 0, 0); br.add(b); b.rotation.y = Math.PI / 2;
-        for (const s of [-1, 1]) { add(b, new THREE.TorusGeometry(0.3, 0.035, 6, 16), M.rubber, s * 0.5, 0.32, 0); add(b, cyl(0.012, 0.012, 0.58, 4), M.chrome, s * 0.5, 0.32, 0).rotation.x = Math.PI / 2; }
-        add(b, cyl(0.025, 0.025, 0.95, 6), toon(col), 0, 0.55, 0).rotation.z = Math.PI / 2 - 0.25;
-        add(b, cyl(0.025, 0.025, 0.6, 6), toon(col), -0.22, 0.45, 0).rotation.z = 0.5; add(b, cyl(0.025, 0.025, 0.6, 6), toon(col), 0.32, 0.5, 0).rotation.z = -0.35;
-        add(b, rbox(0.22, 0.05, 0.1, 0.02), M.dark, -0.28, 0.78, 0); add(b, cyl(0.015, 0.015, 0.5, 5), M.chrome, 0.42, 0.82, 0).rotation.x = Math.PI / 2;
-        add(b, cyl(0.06, 0.06, 0.05, 8), M.steelD, 0.02, 0.3, 0).rotation.x = Math.PI / 2;
+        const fm = toon(col, { rough: 0.32, metal: 0.25 });
+        const tube = (a, c, r, m, z = 0) => { const dx = c[0] - a[0], dy = c[1] - a[1]; const o = add(b, cyl(r, r, Math.hypot(dx, dy), 7), m, (a[0] + c[0]) / 2, (a[1] + c[1]) / 2, z); o.rotation.z = -Math.atan2(dx, dy); return o; };
+        const R = [-0.5, 0.33], F = [0.5, 0.33], BB = [-0.06, 0.3], ST = [-0.2, 0.72], HT = [0.34, 0.72], HB = [0.38, 0.6], SS = [-0.19, 0.69];
+        tube(BB, ST, 0.017, fm); tube([-0.19, 0.7], HT, 0.015, fm); tube(BB, HB, 0.019, fm); tube(HB, HT, 0.021, fm);
+        for (const z of [-0.035, 0.035]) { tube(BB, R, 0.01, fm, z); tube(SS, R, 0.009, fm, z); tube(HB, F, 0.011, fm, z); }
+        tube(ST, [-0.23, 0.8], 0.011, M.chrome); add(b, rbox(0.25, 0.05, 0.11, 0.02), M.dark, -0.25, 0.83, 0);
+        tube(HT, [0.31, 0.85], 0.011, M.chrome); add(b, cyl(0.011, 0.011, 0.46, 6), M.chrome, 0.3, 0.85, 0).rotation.x = Math.PI / 2;
+        for (const z of [-0.2, 0.2]) add(b, cyl(0.016, 0.016, 0.1, 6), M.dark, 0.3, 0.85, z).rotation.x = Math.PI / 2;
+        for (const [hx, hy] of [R, F]) {
+          add(b, new THREE.TorusGeometry(0.3, 0.024, 8, 28), M.rubber, hx, hy, 0);
+          add(b, new THREE.TorusGeometry(0.272, 0.009, 4, 28), M.chrome, hx, hy, 0);
+          add(b, cyl(0.022, 0.022, 0.09, 8), M.chrome, hx, hy, 0).rotation.x = Math.PI / 2;
+          if (!LITE) for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2, zz = k % 2 ? 0.02 : -0.02; tube([hx, hy], [hx + Math.cos(a) * 0.27, hy + Math.sin(a) * 0.27], 0.0022, M.chrome, zz); }
+        }
+        // the cranks, a chainring and pedals
+        add(b, cyl(0.03, 0.03, 0.1, 8), M.steelD, BB[0], BB[1], 0).rotation.x = Math.PI / 2;
+        add(b, new THREE.TorusGeometry(0.075, 0.008, 4, 18), M.chrome, BB[0], BB[1], 0.05);
+        for (const s2 of [-1, 1]) { const c2 = tube(BB, [BB[0] + s2 * 0.05, BB[1] - s2 * 0.15], 0.01, M.steelD, s2 * 0.06); c2.userData.k = 1; add(b, box(0.09, 0.02, 0.06), M.dark, BB[0] + s2 * 0.05, BB[1] - s2 * 0.15, s2 * 0.1); }
       }
       w.solid(4.85, 1.6, 6.15, 2.3);
     }
@@ -285,11 +299,27 @@ export function buildScenery(w) {
   // ------------------------------------------------ clouds
   {
     const n = LITE ? 4 : 8, seg = LITE ? 6 : 9;
+    // (with a graphics card, each cloud is a heap of soft puffs, lit from above, that always face you)
+    const puffT = LITE ? null : canvasTex(128, 128, (c, cw) => {
+      let q = 11; const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < 16; i++) {
+        const x = 30 + r() * 68, y = 38 + r() * 52, rr = 14 + r() * 22, g = c.createRadialGradient(x, y - rr * 0.3, 0, x, y, rr);
+        g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.55, 'rgba(246,248,252,0.55)'); g.addColorStop(1, 'rgba(230,234,242,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, rr, 0, 7); c.fill();
+      }
+      // a greyer underside
+      c.globalCompositeOperation = 'source-atop'; const sh = c.createLinearGradient(0, 40, 0, 128); sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(150,160,180,0.55)'); c.fillStyle = sh; c.fillRect(0, 0, cw, 128);
+    });
+    if (puffT) puffT.wrapS = puffT.wrapT = THREE.ClampToEdgeWrapping;
     for (let k = 0; k < n; k++) {
       const cp = new Parts(), m = 4 + Math.floor(rnd() * 4), size = 2.2 + rnd() * 1.6;
-      for (let j = 0; j < m; j++) { const r = size * (0.55 + rnd() * 0.5); cp.add(sph(1, seg, seg - 3), j % 3 ? 0xffffff : 0xf2f4f8, (j - m / 2) * size * 0.7 + rnd() * 0.5, rnd() * size * 0.3, (rnd() - 0.5) * size * 0.8, 0, 0, 0, r * 1.2, r * 0.75, r); }
-      const mat = toon(0xffffff, { vertexColors: true, emissive: 0x8a8a92, transparent: !LITE, opacity: 1, depthWrite: true });
-      const cl = keep(cp.mesh(mat)); cl.userData.noCast = true;
+      const sm = LITE ? null : new THREE.SpriteMaterial({ map: puffT, color: 0xffffff, transparent: true, depthWrite: false, opacity: 1 }), sg = LITE ? null : new THREE.Group();
+      for (let j = 0; j < m; j++) {
+        const r = size * (0.55 + rnd() * 0.5), px = (j - m / 2) * size * 0.7 + rnd() * 0.5, py = rnd() * size * 0.3, pz = (rnd() - 0.5) * size * 0.8;
+        if (LITE) cp.add(sph(1, seg, seg - 3), j % 3 ? 0xffffff : 0xf2f4f8, px, py, pz, 0, 0, 0, r * 1.2, r * 0.75, r);
+        else for (let u = 0; u < 3; u++) { const sp = new THREE.Sprite(sm); const a = j * 2.4 + u * 2.1; sp.position.set(px + Math.cos(a) * r * 0.5 * (u > 0), py + (u === 1 ? r * 0.35 : u === 2 ? -r * 0.1 : 0), pz + Math.sin(a) * r * 0.4 * (u > 0)); sp.scale.set(r * (u ? 2.2 : 3.0), r * (u ? 1.6 : 2.1), 1); sg.add(sp); }
+      }
+      const mat = LITE ? toon(0xffffff, { vertexColors: true, emissive: 0x8a8a92, opacity: 1, depthWrite: true }) : sm;
+      const cl = keep(LITE ? cp.mesh(mat) : sg); cl.userData.noCast = true;
       cl.position.set(-70 + rnd() * 140, (LITE ? 20 : 25) + rnd() * 9, 14 + (rnd() - 0.5) * (LITE ? 70 : 110)); w.scene.add(cl);
       sc.clouds.push({ m: cl, mat, v: 0.5 + rnd() * 0.5 });
     }
@@ -414,7 +444,7 @@ export function sceneryNight(w, n, act) {
   if (sc.lampShade) sc.lampShade.emissive.set(n ? 0x8a6a30 : 0x000000);
   for (const c of sc.cars) c.lights.color.set(n ? 0xffffff : 0xfff0c8);
   const cc = n ? 0x4a5068 : act >= 3 ? 0x8a8280 : act === 2 ? 0xd8d8de : 0xffffff;
-  for (const c of sc.clouds) { c.mat.color.set(cc); c.mat.emissive.set(n ? 0x101420 : act >= 3 ? 0x302a2a : act === 2 ? 0x6a6a72 : 0x8a8a92); }
+  for (const c of sc.clouds) { c.mat.color.set(cc); c.mat.emissive?.set(n ? 0x101420 : act >= 3 ? 0x302a2a : act === 2 ? 0x6a6a72 : 0x8a8a92); }
   if (sc.bunting) sc.bunting.visible = act < 3;
   if (sc.water) sc.water.material.color.set(act >= 3 ? 0x5a6a50 : 0x9fd8f0);
   if (sc.drops) sc.drops.m.visible = act < 3;

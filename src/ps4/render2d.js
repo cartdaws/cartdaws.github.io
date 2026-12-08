@@ -1,5 +1,5 @@
 // A software 3D renderer on a Canvas 2D context: no WebGL, no shaders.
-//  - Every face is a flat-shaded polygon (toon-banded sun, sky/ground light, a few point lights, fog).
+//  - Every face is a flat-shaded polygon (smoothly shaded sun, sky/ground light, a few point lights, fog).
 //  - Faces are painted back to front (a bucket sort, so it costs the same however they're ordered).
 //    Floors are painted first, lowest first; ceilings before that; everything else by depth.
 //  - Big still meshes are cut into chunks, so whole chunks behind you or out of sight are skipped.
@@ -79,7 +79,8 @@ function wallOffsets(P, fo, fv, nf, mw, bounds, holes) {
         if (inside && ohi > lo && olo < hi && yhi > 0 && ylo < 3.2) {
           along /= n;
           let hole = false;
-          for (const h of holes || []) if (axis === 2 && Math.abs(along - h[2]) < 0.45 && ohi > h[0] && olo < h[1]) hole = true;
+          // (the doorways are 2.4 high: brick above one can't be seen through it, only painted over the wall above the door)
+          for (const h of holes || []) if (axis === 2 && Math.abs(along - h[2]) < 0.45 && ohi > h[0] && olo < h[1] && ylo < 2.42) hole = true;
           if (!hole) { out[k] = -2; break; }
         }
       }
@@ -517,7 +518,7 @@ export class CanvasRenderer {
           if (lit) {
             const hw = upn * 0.5 + 0.5;
             let lr = grR + (skR - grR) * hw, lg = grG + (skG - grG) * hw, lb = grB + (skB - grB) * hw;
-            const sd = (nx * sdx + ny * sdy + nz * sdz) * 0.5 + 0.5, qs = sd < 0.25 ? 0.353 : sd < 0.5 ? 0.627 : sd < 0.75 ? 0.863 : 1;
+            const qs = clamp01((nx * sdx + ny * sdy + nz * sdz) * 0.85 + 0.15); // (smooth sunlight, a little wrapped round, rather than bands)
             lr += snR * qs; lg += snG * qs; lb += snB * qs;
             // lamplight across a big face: lit at its corners, painted as a gradient (instead of steps from panel to panel)
             if (pl && smoothOn && !clipped && n <= 8 && -area > cfg.smoothArea) {
@@ -529,7 +530,7 @@ export class CanvasRenderer {
                   const L = pl[k], dx = L.x - px, dy = L.y - py, dz = L.z - pz, dd = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-3;
                   if (dd > L.d) continue;
                   const u = dd / L.d, cut = (1 - u * u * u * u), att = cut * cut / Math.max(Math.pow(dd, L.decay), 0.01);
-                  const pd = (nx * dx + ny * dy + nz * dz) / dd * 0.5 + 0.5, qp = pd < 0.25 ? 0.353 : pd < 0.5 ? 0.627 : pd < 0.75 ? 0.863 : 1;
+                  const qp = clamp01((nx * dx + ny * dy + nz * dz) / dd * 0.8 + 0.2);
                   ar += L.r * att * qp; ag += L.g * att * qp; ab += L.b * att * qp;
                 }
                 const sm = ar + ag + ab;
@@ -546,7 +547,7 @@ export class CanvasRenderer {
               const L = pl[k], dx = L.x - mx, dy = L.y - my, dz = L.z - mz, dd = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-3;
               if (dd > L.d) continue;
               const u = dd / L.d, cut = (1 - u * u * u * u), att = cut * cut / Math.max(Math.pow(dd, L.decay), 0.01);
-              const pd = (nx * dx + ny * dy + nz * dz) / dd * 0.5 + 0.5, qp = pd < 0.25 ? 0.353 : pd < 0.5 ? 0.627 : pd < 0.75 ? 0.863 : 1;
+              const qp = clamp01((nx * dx + ny * dy + nz * dz) / dd * 0.8 + 0.2);
               lr += L.r * att * qp; lg += L.g * att * qp; lb += L.b * att * qp;
             }
             r0 = r0 * lr * 0.3183 + er; g0 = g0 * lg * 0.3183 + eg; b0 = b0 * lb * 0.3183 + eb;

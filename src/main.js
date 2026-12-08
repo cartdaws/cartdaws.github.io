@@ -9,7 +9,7 @@ import * as S from './story.js';
 import { fmt, fmtTime, clock } from './num.js';
 import { Input, isTouchDevice } from './input.js';
 import { World, itemModel, posterTex, canvasTex, TIER, basic } from './world.js';
-import { Person, Threat, NAMES, personModel } from './people.js';
+import { Person, Threat, NAMES, personModel, femName } from './people.js';
 import { Town, newRoster } from './town.js';
 import * as C from './chatter.js';
 import { Audio } from './audio.js';
@@ -273,7 +273,7 @@ const portraits = new Map();
 function portraitOf(r) {
   const look = r.st === 'pale' ? 'pale' : 'alive', key = r.seed + look;
   if (!portraits.has(key)) {
-    const m = personModel(r.seed, look);
+    const m = personModel(r.seed, look, femName(r.n));
     let url = '';
     try { url = world.portrait(m.g, look); } catch (e) { console.error(e); }
     m.g.traverse((o) => o.geometry?.dispose());

@@ -10,6 +10,7 @@ export default defineConfig({
     alias: [
       { find: /^three\/addons\/utils\/BufferGeometryUtils\.js$/, replacement: here('./src/ps4/bgu.js') },
       { find: /^three\/addons\/geometries\/RoundedBoxGeometry\.js$/, replacement: here('./src/ps4/rbox.js') },
+      { find: /^\.\/post\.js$/, replacement: here('./src/ps4/post.js') },
       { find: /^three$/, replacement: here('./src/ps4/three-lite.js') },
     ],
   },

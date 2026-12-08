@@ -12,7 +12,17 @@ const COAT = [0x8a5a3a, 0x3a4a6a, 0x7a2a3a, 0x5a6a4a, 0xc8a878, 0x4a4a52, 0xd8c8
 const LEGS = [0x3a4a6a, 0x5a4a3a, 0x2e2a30, 0x7a7a80, 0x4a5a3a, 0x6a5a8a, 0xc8b898];
 const SKIRT = [0x7a3a5a, 0x3a5a7a, 0xd8a848, 0x5a3a2a, 0x8a8ab8, 0xe08a8a];
 const SHOE = [0x2a2224, 0x5a3a2a, 0xe8e4dc, 0x8a2a2a, 0x3a3a48];
-export const NAMES = ['Ada', 'Bert', 'Clara', 'Dev', 'Edie', 'Frank', 'Gwen', 'Hal', 'Iris', 'Jonah', 'Kit', 'Lou', 'Mabel', 'Ned', 'Olive', 'Pip', 'Rosa', 'Sam', 'Tess', 'Vic', 'Wren', 'Yusuf', 'Zara', 'Otto', 'June', 'Mo', 'Bea', 'Cass', 'Dot', 'Elif', 'Arlo', 'Nia', 'Ruth', 'Theo', 'Ivy', 'Kofi', 'Lena', 'Milo', 'Priya', 'Saul'];
+// first names, split so that everyone's looks go with their name
+export const FEM_NAMES = ['Ada', 'Clara', 'Edie', 'Gwen', 'Iris', 'Mabel', 'Olive', 'Rosa', 'Tess', 'Zara', 'June', 'Bea', 'Dot', 'Elif', 'Nia', 'Ruth', 'Ivy', 'Lena', 'Priya', 'Agnes', 'Hazel', 'Maud', 'Nora', 'Pearl', 'Vera', 'Elsie', 'Freya', 'Greta', 'Hattie', 'Lottie', 'Maeve', 'Esme', 'Peggy', 'Sadie', 'Amara', 'Mei', 'Anya', 'Leila'];
+export const MASC_NAMES = ['Bert', 'Dev', 'Frank', 'Hal', 'Jonah', 'Ned', 'Yusuf', 'Otto', 'Arlo', 'Theo', 'Kofi', 'Milo', 'Saul', 'Albert', 'Cyril', 'Doug', 'Ernest', 'Felix', 'George', 'Harold', 'Ivan', 'Jack', 'Leon', 'Murray', 'Norman', 'Oscar', 'Percy', 'Ray', 'Stan', 'Walter', 'Rafi', 'Tomas', 'Hugo', 'Kenji', 'Omar', 'Basil', 'Clive', 'Wilf'];
+export const NAMES = [...FEM_NAMES, ...MASC_NAMES];
+// names from older saves that could go either way, and how they were taken
+const OLD = { Kit: 1, Lou: 1, Pip: 1, Wren: 1, Cass: 1, Sam: 0, Vic: 0, Mo: 0 };
+const FEM_SET = new Set(FEM_NAMES), MASC_SET = new Set(MASC_NAMES);
+// true for a woman's name, false for a man's, undefined for anything else
+export const femName = (n) => (FEM_SET.has(n) ? true : MASC_SET.has(n) ? false : n in OLD ? !!OLD[n] : undefined);
+// someone's name, if nobody gave them one: a woman's or a man's, by their seed
+export const nameFor = (seed) => { const L = rng(seed * 104729 + 3)() < 0.5 ? FEM_NAMES : MASC_NAMES; return L[seed % L.length]; };
 
 // a little seeded random, so the same person always looks the same
 export const rng = (seed) => { seed = Math.abs(Math.floor(seed)) % 2147483646 + 1; return () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; };
@@ -32,16 +42,19 @@ export const PROPS = ['bag', 'case', 'cup', 'phone', 'paper', 'news', 'shovel', 
 const HOLD = { cup: 'R', flowers: 'R', candle: 'R', phone: 'phone', flyers: 'L', shovel: 'low', broom: 'low', news: 'read', can: 'can' };
 
 // build a person's body: bones, and one merged, vertex-coloured, skinned mesh over them
-export function personModel(seed, look = 'alive') {
+export function personModel(seed, look = 'alive', femIn) {
   const r = rng(seed * 7919 + 13), pk = (a) => a[Math.floor(r() * a.length)];
-  const h = 0.9 + r() * 0.12, w = 0.9 + r() * 0.22;
-  const longish = r() < 0.5;
+  const h0 = 0.9 + r() * 0.12, w0 = 0.9 + r() * 0.22;
+  const coin = r(), fem = femIn ?? coin < 0.5;
+  // women a touch shorter and narrower in the shoulder; most have longer hair
+  const h = fem ? h0 * 0.965 : h0 * 1.01, w = fem ? 0.88 + (w0 - 0.9) * 0.7 : w0 + 0.03;
+  const longish = fem && (coin * 7.31) % 1 < 0.86;
   let skin = pk(SKIN), hair = pk(HAIR), eye = pk(EYE), top = pk(TOP), legs = pk(LEGS), shoe = pk(SHOE);
-  const coat = r() < 0.28, coatC = pk(COAT), skirt = !coat && r() < (longish ? 0.45 : 0.04), skirtC = pk(SKIRT);
+  const coat = r() < 0.28, coatC = pk(COAT), skirt = !coat && r() < (fem ? 0.45 : 0), skirtC = pk(SKIRT);
   const sleeves = coat || r() < 0.55, stripes = !coat && r() < 0.25, stripeC = pk(TOP);
   const scarf = r() < 0.22, scarfC = pk(TOP), beanie = r() < 0.16, beanieC = pk(TOP);
-  const glasses = r() < 0.25, beard = !longish && r() < 0.32, belly = r() < 0.2;
-  const style = longish ? pk([1, 1, 2, 3, 0, 5]) : pk([0, 0, 4, 5, 0, 1]);
+  const glasses = r() < 0.25, beard = !fem && r() < 0.34, belly = r() < (fem ? 0.1 : 0.22);
+  const style = longish ? pk([1, 1, 2, 3, 1, 5]) : fem ? pk([0, 5, 0]) : pk([0, 0, 4, 5, 0, 0]);
   const tights = skirt ? pk([skin, 0x2a2a30, 0x6a4a5a]) : legs;
   const bagC = pk([0xc8a070, 0xe0607a, 0x7ac4c0, 0xf2f0ea, 0x5a7aa8]);
   // drained, and worse
@@ -50,17 +63,17 @@ export function personModel(seed, look = 'alive') {
   top = cloth(top); legs = cloth(legs); shoe = cloth(shoe);
   const coatK = cloth(coatC), skirtK = cloth(skirtC), stripeK = cloth(stripeC), scarfK = cloth(scarfC), beanieK = cloth(beanieC), tightsK = tights === legs ? legs : skirt && tights !== skin ? cloth(tights) : skin;
   const upper = coat ? coatK : top, sleeveC = coat ? coatK : top, foreC = sleeves ? sleeveC : skin;
-  const blood = 0x6a0008, lip = look === 'alive' ? 0x8a3a3a : 0x6a5a5a, brow = hair;
+  const blood = 0x6a0008, lip = look === 'alive' ? (fem ? 0xb04656 : 0x8a3a3a) : 0x6a5a5a, brow = hair;
 
   const bones = [], glued = [];
   const bone = (parent, x = 0, y = 0, z = 0) => { const b = new THREE.Bone(); b.position.set(x, y, z); if (parent) parent.add(b); bones.push(b); return b; };
   const glue = (b, P) => { glued.push([b, P.list]); P.list = []; };
   const root = bone(null); root.scale.setScalar(h);
-  const J = { root, h, w, mouth: {}, brows: {}, props: {} };
+  const J = { root, h, w, fem, mouth: {}, brows: {}, props: {} };
   // hips
   J.hips = bone(root, 0, HIP, 0);
   let P = new Parts();
-  P.add(rbox(0.29, 0.17, 0.19, 0.06), coat ? coatK : skirt ? skirtK : legs, 0, 0, 0, 0, 0, 0, w, 1, 1);
+  P.add(rbox(0.29, 0.17, 0.19, 0.06), coat ? coatK : skirt ? skirtK : legs, 0, 0, 0, 0, 0, 0, w * (fem ? 1.07 : 1), 1, 1);
   if (!coat && !skirt) P.add(box(0.29 * w + 0.012, 0.03, 0.2), cloth(0x4a3020), 0, 0.07, 0);
   if (skirt) P.add(cyl(0.16, 0.22, 0.2, 14), skirtK, 0, -0.04, 0, 0, 0, 0, w, 1, 0.78);
   if (coat) P.add(cyl(0.17, 0.2, 0.26, 14), coatK, 0, -0.05, 0, 0, 0, 0, w, 1, 0.74);
@@ -91,7 +104,7 @@ export function personModel(seed, look = 'alive') {
   // body
   J.torso = bone(J.hips, 0, 0.07, 0);
   P = new Parts();
-  P.add(cyl(0.165, 0.135, 0.42, 14), upper, 0, 0.21, 0, 0, 0, 0, w, 1, 0.62);
+  P.add(fem ? cyl(0.158, 0.126, 0.42, 14) : cyl(0.165, 0.138, 0.42, 14), upper, 0, 0.21, 0, 0, 0, 0, w, 1, 0.62);
   P.add(sph(0.165, 14, 8), upper, 0, 0.41, 0, 0, 0, 0, w * 1.02, 0.36, 0.64);
   if (belly) P.add(sph(0.15, 12, 8), upper, 0, 0.13, 0.03, 0, 0, 0, w, 0.85, 0.7);
   P.add(cyl(0.05, 0.055, 0.12, 10), skin, 0, 0.5, 0);
@@ -204,6 +217,7 @@ export function personModel(seed, look = 'alive') {
   J.eyes = bone(J.head, 0, 0.135, 0);
   P = new Parts();
   for (const s of [-1, 1]) P.add(sph(0.021, 10, 8), look === 'dead' ? 0x1a0606 : 0xffffff, s * 0.042, 0, 0.104, 0, 0, 0, 1, 1.1, 0.5);
+  if (fem && look !== 'dead') for (const s of [-1, 1]) P.add(box(0.03, 0.006, 0.006), 0x1e1418, s * 0.045, 0.018, 0.111, 0, 0, -s * 0.22);
   glue(J.eyes, P);
   J.pupils = bone(J.eyes, 0, 0, 0);
   P = new Parts();
@@ -367,7 +381,7 @@ export class Person {
     this.world = world;
     this.id = opt.id || `p${Date.now().toString(36)}${nextId++}`;
     this.seed = opt.seed || Math.floor(Math.random() * 1e6) + 1;
-    this.name = opt.name || NAMES[this.seed % NAMES.length];
+    this.name = opt.name || nameFor(this.seed); this.fem = opt.fem ?? femName(this.name);
     this.look = opt.look || 'alive';
     this.rid = opt.rid ?? -1;
     this.g = new THREE.Group(); world.scene.add(this.g);
@@ -387,7 +401,7 @@ export class Person {
   }
   build() {
     if (this.model) { this.g.remove(this.model); this.J.mesh.geometry.dispose(); this.J.mesh.skeleton.dispose(); }
-    const m = personModel(this.seed, this.look); this.model = m.g; this.J = m.J; this.g.add(this.model);
+    const m = personModel(this.seed, this.look, this.fem); this.model = m.g; this.J = m.J; this.g.add(this.model);
     this.blendB = null; this.prevRot = null;
     const p = this.prop; this.prop = null; this.hold(p); this.mouthNow = '';
   }
