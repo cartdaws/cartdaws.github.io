@@ -3,50 +3,60 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { buildCharacter, animate } from './character.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.VSMShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x2b2430);
-scene.fog = new THREE.Fog(0x2b2430, 8, 22);
+scene.fog = new THREE.Fog(0xe9d6c6, 9, 24);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 100);
-camera.position.set(0.9, 1.35, 3.2);
+camera.position.set(0.7, 1.3, 3.0);
 
-scene.add(new THREE.HemisphereLight(0xfff0dc, 0x4a3a44, 1.4));
-const sun = new THREE.DirectionalLight(0xffe2c0, 2.4);
-sun.position.set(2.5, 5, 3.5);
+// soft warm key, cool fill, and a rim to pick out the silhouette
+scene.add(new THREE.HemisphereLight(0xfff4ea, 0x8a6a5a, 1.3));
+const sun = new THREE.DirectionalLight(0xffe6cc, 2.6);
+sun.position.set(2.2, 4.5, 3.2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 });
-sun.shadow.bias = -0.0005;
+sun.shadow.radius = 6;
+sun.shadow.blurSamples = 16;
+Object.assign(sun.shadow.camera, { left: -2.5, right: 2.5, top: 3, bottom: -1, near: 0.5, far: 12 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
-const rim = new THREE.DirectionalLight(0xc8b0ff, 1.1);
-rim.position.set(-3, 2.5, -3);
-scene.add(rim);
+const fill = new THREE.DirectionalLight(0xc8d8ff, 0.6);
+fill.position.set(-3, 1.5, 2);
+const rim = new THREE.DirectionalLight(0xffd0e0, 1.6);
+rim.position.set(-2, 3, -3.5);
+scene.add(fill, rim);
 
-// a low-poly floor with a few scattered stones
-const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 10), new THREE.MeshStandardMaterial({ color: 0x6b5a62, flatShading: true, roughness: 1 }));
+// a round stage that fades into the background
+const stageTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, '#f2dfcf'); gr.addColorStop(0.55, '#e9d2c0'); gr.addColorStop(1, 'rgba(233,214,198,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const floor = new THREE.Mesh(new THREE.CircleGeometry(16, 48), new THREE.MeshStandardMaterial({ map: stageTex, transparent: true, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2;
+floor.position.y = -0.061;
 floor.receiveShadow = true;
 scene.add(floor);
-for (let i = 0; i < 26; i++) {
-  const a = i * 2.4, d = 2 + (i * 0.37) % 7;
-  const s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.08 + (i % 4) * 0.05, 0), new THREE.MeshStandardMaterial({ color: [0x8a7a80, 0x7a6a70, 0x9a8a78][i % 3], flatShading: true }));
-  s.position.set(Math.cos(a) * d, 0.03, Math.sin(a) * d);
-  s.castShadow = s.receiveShadow = true;
-  scene.add(s);
-}
+const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.95, 0.06, 10), new THREE.MeshStandardMaterial({ color: 0xd9b8a8, flatShading: true, roughness: 0.9 }));
+plinth.position.y = -0.031; plinth.receiveShadow = true;
+scene.add(plinth);
 
 const J = buildCharacter();
 scene.add(J.root);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 1.05, 0);
+controls.target.set(0, 1.0, 0);
 controls.enableDamping = true;
 controls.minDistance = 0.6;
 controls.maxDistance = 9;
