@@ -21,3 +21,7 @@ npm run dev
 ```
 
 `npm run build` makes a static build in `dist/`.
+
+## Character
+
+`character.html` is a low-poly player character (`src/character.js`) you can walk around with WASD. It has pose, idle and walk animations and a button to download it as a `.glb`.
