@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6c4cc" />
+  <title>Dress Up</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { --ink: #4a2e2a; --soft: #fff7f0; --card: #fffdfb; --accent: #e86a92; --accent2: #d49a22; --line: #f0d8d0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; font-family: Fredoka, system-ui, sans-serif; color: var(--ink); background: #f6e4da; }
+    button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+    #app { display: flex; height: 100%; }
+    #stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
+    #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #title { position: absolute; left: 18px; top: 14px; font-weight: 700; font-size: 26px; letter-spacing: 0.5px; color: #fff; text-shadow: 0 2px 0 var(--accent), 0 4px 12px rgba(120, 40, 60, 0.35); pointer-events: none; }
+    #actions { position: absolute; right: 14px; top: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .pill { background: rgba(255, 253, 251, 0.92); border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: 15px; box-shadow: 0 2px 8px rgba(120, 60, 50, 0.15); transition: transform 0.12s; white-space: nowrap; }
+    .pill:hover { transform: translateY(-1px); }
+    .pill:active { transform: scale(0.96); }
+    .pill.on { background: var(--accent); color: #fff; }
+    #poses { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 8px; }
+    #panel { width: 380px; background: var(--soft); display: flex; flex-direction: column; border-left: 3px solid var(--line); }
+    #tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 12px; border-bottom: 2px solid var(--line); }
+    .tab { background: var(--card); border-radius: 14px; padding: 6px 2px 4px; display: flex; flex-direction: column; align-items: center; font-size: 12px; font-weight: 600; box-shadow: 0 1px 3px rgba(120, 60, 50, 0.12); }
+    .tab span { font-size: 24px; line-height: 1.1; }
+    .tab.on { background: var(--accent); color: #fff; }
+    #rows { flex: 1; overflow-y: auto; padding: 6px 14px 20px; }
+    h3 { margin: 14px 0 8px; font-size: 15px; font-weight: 600; text-transform: capitalize; opacity: 0.75; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { background: var(--card); border-radius: 12px; padding: 9px 13px; font-weight: 500; font-size: 15px; box-shadow: 0 1px 3px rgba(120, 60, 50, 0.14); border: 2px solid transparent; }
+    .chip.on { border-color: var(--accent); background: #fff0f4; }
+    .swatches { display: flex; flex-wrap: wrap; gap: 9px; }
+    .sw { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--line); position: relative; }
+    .sw.on { box-shadow: 0 0 0 3px var(--accent); }
+    .sw.none::after { content: ''; position: absolute; left: 50%; top: 4px; bottom: 4px; width: 3px; background: #c8a0a0; transform: translateX(-50%) rotate(45deg); }
+    .sw small { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); font-size: 10px; opacity: 0.7; white-space: nowrap; }
+    .swatches.named { row-gap: 22px; padding-bottom: 8px; }
+    #banner { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: var(--card); border-radius: 18px; padding: 10px 14px 10px 18px; display: flex; align-items: center; gap: 12px; box-shadow: 0 4px 16px rgba(120, 60, 50, 0.2); font-weight: 600; font-size: 17px; }
+    #banner[hidden], #result[hidden] { display: none; }
+    #banner .go { background: var(--accent); color: #fff; }
+    #result { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(60, 30, 30, 0.25); }
+    #result .card { background: var(--card); border-radius: 24px; padding: 24px 28px; text-align: center; max-width: 340px; box-shadow: 0 10px 40px rgba(80, 30, 30, 0.3); animation: pop 0.35s cubic-bezier(.2, 1.6, .4, 1); }
+    #stars { font-size: 38px; letter-spacing: 4px; margin: 6px 0; }
+    #result p { margin: 8px 0 16px; font-size: 16px; }
+    #result .row { display: flex; gap: 8px; justify-content: center; }
+    #result .go { background: var(--accent); color: #fff; }
+    @keyframes pop { from { transform: scale(0.6); opacity: 0; } }
+    #fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .spark { position: absolute; font-size: 20px; animation: fly 0.9s ease-out forwards; }
+    @keyframes fly { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)) scale(0.4); opacity: 0; } }
+    #toast { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); background: rgba(74, 46, 42, 0.85); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+    @media (max-width: 760px) {
+      #app { flex-direction: column; }
+      #panel { width: 100%; height: 44%; border-left: 0; border-top: 3px solid var(--line); }
+      #tabs { grid-template-columns: repeat(9, minmax(52px, 1fr)); overflow-x: auto; padding: 8px; }
+      .tab { font-size: 10px; }
+      .tab span { font-size: 20px; }
+      #title { font-size: 20px; }
+      #actions { flex-direction: row; top: 10px; right: 10px; gap: 6px; }
+      #actions span { display: none; }
+      #actions .pill { width: 40px; height: 40px; padding: 0; font-size: 18px; }
+      .pill { padding: 6px 10px; font-size: 13px; }
+      #poses { bottom: 10px; }
+      #banner { top: 56px; font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="stage">
+      <div id="title">Dress Up ✨</div>
+      <div id="actions">
+        <button class="pill" id="challenge" title="Style challenge">⭐<span> Style challenge</span></button>
+        <button class="pill" id="random" title="Surprise me">🎲<span> Surprise me</span></button>
+        <button class="pill" id="reset" title="Her own look">↺<span> Her look</span></button>
+        <button class="pill" id="photo" title="Save a photo">📸<span> Photo</span></button>
+      </div>
+      <div id="banner" hidden><span id="theme"></span><button class="pill go" id="done">I'm ready!</button><button class="pill" id="skip">✕</button></div>
+      <div id="poses">
+        <button class="pill on" data-pose="pose">💁🏽‍♀️ Pose</button>
+        <button class="pill" data-pose="wave">👋🏽 Wave</button>
+        <button class="pill" data-pose="cheer">🙌🏽 Cheer</button>
+        <button class="pill" data-pose="twirl">💃🏽 Twirl</button>
+      </div>
+      <div id="fx"></div>
+      <div id="toast"></div>
+      <div id="result" hidden><div class="card"><div id="rtitle"></div><div id="stars"></div><p id="rmsg"></p><div class="row"><button class="pill" id="keep">Keep styling</button><button class="pill go" id="again">New challenge</button></div></div></div>
+    </div>
+    <div id="panel">
+      <div id="tabs"></div>
+      <div id="rows"></div>
+    </div>
+  </div>
+  <script type="module" src="./src/dressup.js"></script>
+</body>
+</html>

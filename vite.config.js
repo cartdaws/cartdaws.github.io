@@ -5,7 +5,7 @@ export default defineConfig({
   server: { port: 5173 },
   build: {
     rollupOptions: {
-      input: { main: 'index.html', character: 'character.html' },
+      input: { main: 'index.html', character: 'character.html', dressup: 'dressup.html' },
     },
   },
 });

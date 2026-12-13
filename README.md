@@ -25,3 +25,7 @@ npm run dev
 ## Character
 
 `character.html` is a low-poly player character (`src/character.js`) you can walk around with WASD. It has pose, idle and walk animations and a button to download it as a `.glb`.
+
+## Dress up
+
+`dressup.html` is a dress-up game with the same character. Swap her dress (and its pattern and colour), coat, hair, glasses, jewellery, shoes, hat and makeup; pick a backdrop; make her pose, wave, cheer or twirl; save a photo; or take a style challenge and get rated out of five stars. "Her look" puts her back in the outfit from the photo. Her outfit is remembered between visits.
